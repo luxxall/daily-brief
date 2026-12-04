@@ -1,26 +1,201 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:not([data-theme="light"]):not([data-theme="light"] *)) {
+      @slot;
+    }
   }
 }
 
+:root {
+  color-scheme: light dark;
+
+  --surface-page-light: #f5f5f7;
+  --surface-page-dark: #0a0a0c;
+  --surface-card-light: #ffffff;
+  --surface-card-dark: #161618;
+  --surface-subtle-light: #ebebf0;
+  --surface-subtle-dark: #232327;
+  --surface-header-light: rgba(245, 245, 247, 0.84);
+  --surface-header-dark: rgba(10, 10, 12, 0.82);
+
+  --ink-primary-light: #1c1c1e;
+  --ink-primary-dark: #f5f5f7;
+  --ink-secondary-light: #48484a;
+  --ink-secondary-dark: #aeaeb2;
+  --ink-muted-light: #8e8e93;
+  --ink-muted-dark: #8e8e93;
+
+  --border-subtle-light: rgba(0, 0, 0, 0.07);
+  --border-subtle-dark: rgba(255, 255, 255, 0.09);
+  --border-strong-light: rgba(0, 0, 0, 0.12);
+  --border-strong-dark: rgba(255, 255, 255, 0.16);
+
+  --accent-light: #007aff;
+  --accent-dark: #0a84ff;
+
+  /* Fallback tokens for browsers without light-dark() */
+  --surface-page: var(--surface-page-light);
+  --surface-card: var(--surface-card-light);
+  --surface-subtle: var(--surface-subtle-light);
+  --surface-header: var(--surface-header-light);
+  --ink-primary: var(--ink-primary-light);
+  --ink-secondary: var(--ink-secondary-light);
+  --ink-muted: var(--ink-muted-light);
+  --border-subtle: var(--border-subtle-light);
+  --border-strong: var(--border-strong-light);
+  --accent: var(--accent-light);
+
+  @media (prefers-color-scheme: dark) {
+    --surface-page: var(--surface-page-dark);
+    --surface-card: var(--surface-card-dark);
+    --surface-subtle: var(--surface-subtle-dark);
+    --surface-header: var(--surface-header-dark);
+    --ink-primary: var(--ink-primary-dark);
+    --ink-secondary: var(--ink-secondary-dark);
+    --ink-muted: var(--ink-muted-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --border-strong: var(--border-strong-dark);
+    --accent: var(--accent-dark);
+  }
+
+  &[data-theme="light"] {
+    color-scheme: light;
+    --surface-page: var(--surface-page-light);
+    --surface-card: var(--surface-card-light);
+    --surface-subtle: var(--surface-subtle-light);
+    --surface-header: var(--surface-header-light);
+    --ink-primary: var(--ink-primary-light);
+    --ink-secondary: var(--ink-secondary-light);
+    --ink-muted: var(--ink-muted-light);
+    --border-subtle: var(--border-subtle-light);
+    --border-strong: var(--border-strong-light);
+    --accent: var(--accent-light);
+  }
+
+  &[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-page: var(--surface-page-dark);
+    --surface-card: var(--surface-card-dark);
+    --surface-subtle: var(--surface-subtle-dark);
+    --surface-header: var(--surface-header-dark);
+    --ink-primary: var(--ink-primary-dark);
+    --ink-secondary: var(--ink-secondary-dark);
+    --ink-muted: var(--ink-muted-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --border-strong: var(--border-strong-dark);
+    --accent: var(--accent-dark);
+  }
+
+  /* Reflect <meta name="color-scheme"> override in CSS */
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --surface-page: light-dark(var(--surface-page-light), var(--surface-page-dark));
+    --surface-card: light-dark(var(--surface-card-light), var(--surface-card-dark));
+    --surface-subtle: light-dark(var(--surface-subtle-light), var(--surface-subtle-dark));
+    --surface-header: light-dark(var(--surface-header-light), var(--surface-header-dark));
+    --ink-primary: light-dark(var(--ink-primary-light), var(--ink-primary-dark));
+    --ink-secondary: light-dark(var(--ink-secondary-light), var(--ink-secondary-dark));
+    --ink-muted: light-dark(var(--ink-muted-light), var(--ink-muted-dark));
+    --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+    --border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+  }
+}
+
+@theme inline {
+  --color-page: var(--surface-page);
+  --color-card: var(--surface-card);
+  --color-subtle: var(--surface-subtle);
+  --color-header: var(--surface-header);
+  --color-ink: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-line: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  background-color: var(--surface-page);
+  color: var(--ink-primary);
+  accent-color: var(--accent);
+  -webkit-tap-highlight-color: transparent;
+  text-size-adjust: 100%;
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--surface-page);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Smooth native <details> accordion with progressive enhancement */
+details.brief-card > summary {
+  list-style: none;
+}
+
+details.brief-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.brief-card::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details.brief-card:not([open])::details-content {
+  block-size: 0;
+  opacity: 0;
+}
+
+details.brief-card[open]::details-content {
+  opacity: 1;
+}
+
+details.brief-card[open] .brief-chevron {
+  rotate: 180deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.brief-card::details-content {
+    transition:
+      block-size 0.28s cubic-bezier(0.25, 0.8, 0.25, 1),
+      content-visibility 0.28s allow-discrete,
+      opacity 0.2s ease;
+  }
+
+  details.brief-card .brief-chevron {
+    transition: rotate 0.22s cubic-bezier(0.25, 0.8, 0.25, 1);
+  }
+}
+
+/* Hide scrollbars cleanly on horizontal pill rails */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Safe area helper for sticky iOS PWA header */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }
