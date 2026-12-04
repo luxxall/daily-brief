@@ -20,7 +20,7 @@ Każda karta musi zostać przypisana do **dokładnie jednej** z poniższych 6 ka
 3. `Technologia i AI` — sztuczna inteligencja, oprogramowanie, sprzęt, cyberbezpieczeństwo, big tech.
 4. `Gospodarka` — rynki finansowe, inflacja, stopy procentowe, biznes, energetyka, makroekonomia.
 5. `F1` — Formuła 1: wyścigi, kwalifikacje, transfery, regulaminy, rozwój bolidów.
-6. `Rozrywka` — kino, seriale, gry, muzyka, kultura masowa (wyłącznie istotne premiery i wydarzenia, bez plotek).
+6. `Gry` — kino, seriale, gry (wyłącznie istotne premiery i wydarzenia, bez plotek).
 
 ---
 
