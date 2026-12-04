@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "zero-pl",
+      "name": "Zero.pl",
+      "type": "rss",
+      "url": "https://zero.pl/feed",
+      "category": "Polska",
+      "priority": 4,
+      "active": true
+    },
+    {
+      "id": "bankier-wiadomosci",
+      "name": "Bankier.pl — Wiadomości",
+      "type": "rss",
+      "url": "https://www.bankier.pl/rss/wiadomosci.xml",
+      "category": "Gospodarka",
+      "priority": 4,
+      "active": true
+    },
+    {
+      "id": "yt-template-geopolityka",
+      "name": "[SZABLON YT] Kanał Geopolityka i Świat",
+      "type": "youtube",
+      "channelId": "UC_PODMIEN_ID_KANALU_GEOPOLITYKA",
+      "category": "Świat i Geopolityka",
+      "priority": 4,
+      "active": false
+    },
+    {
+      "id": "yt-template-tech-ai",
+      "name": "[SZABLON YT] Kanał Technologia i AI",
+      "type": "youtube",
+      "channelId": "UC_PODMIEN_ID_KANALU_TECH_AI",
+      "category": "Technologia i AI",
+      "priority": 5,
+      "active": false
+    },
+    {
+      "id": "yt-template-f1",
+      "name": "[SZABLON YT] Kanał Formuła 1",
+      "type": "youtube",
+      "channelId": "UC_PODMIEN_ID_KANALU_F1",
+      "category": "F1",
+      "priority": 3,
+      "active": false
+    }
+  ]
+}
