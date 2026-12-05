@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import { z } from "zod";
 import { ChannelsFileSchema, type ChannelConfig } from "./types";
 
-export const DEFAULT_VIDEO_LIMIT = 20;
+export const DEFAULT_VIDEO_LIMIT = 12;
 export const DEFAULT_LOOKBACK_HOURS = 48;
 
 const EnvSchema = z.object({

@@ -15,6 +15,12 @@ export const GEMINI_MODEL_CASCADE = [
   "gemini-3.1-flash-lite",
 ] as const;
 
+const AGENTIC_VIDEO_MODELS = new Set<string>([
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+]);
+
 const FALLBACK_DELAY_MS = 1_500;
 const MAX_DESCRIPTION_CONTEXT_CHARS = 2_000;
 
@@ -187,17 +193,6 @@ export async function summarizeVideoWithGemini(params: {
     transcriptSource: params.transcriptSource,
     description: params.description,
   });
-  const interactionInput =
-    params.transcriptSource === "youtube_video"
-      ? [
-          { type: "text" as const, text: promptText },
-          {
-            type: "video" as const,
-            uri: params.video.videoUrl,
-            resolution: "low" as const,
-          },
-        ]
-      : promptText;
   const models = params.models ?? GEMINI_MODEL_CASCADE;
   const validationSchema = GeminiFullTranscriptSummarySchema;
 
@@ -205,6 +200,20 @@ export async function summarizeVideoWithGemini(params: {
 
   for (let idx = 0; idx < models.length; idx += 1) {
     const model = models[idx];
+    const interactionInput =
+      params.transcriptSource === "youtube_video"
+        ? [
+            { type: "text" as const, text: promptText },
+            {
+              type: "video" as const,
+              uri: params.video.videoUrl,
+              resolution: "low" as const,
+              ...(AGENTIC_VIDEO_MODELS.has(model)
+                ? { processing: "agentic" as const }
+                : {}),
+            },
+          ]
+        : promptText;
 
     try {
       const interaction = await ai.interactions.create({

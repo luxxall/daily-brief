@@ -10,7 +10,7 @@ on:
       limit:
         description: "Maksymalna liczba nowych filmów do streszczenia w tym uruchomieniu"
         required: false
-        default: 20
+        default: 12
         type: number
 
 permissions:
@@ -44,4 +44,4 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: npm run summarize:run -- --limit=${{ inputs.limit || 20 }}
+        run: npm run summarize:run -- --limit=${{ inputs.limit || 12 }}

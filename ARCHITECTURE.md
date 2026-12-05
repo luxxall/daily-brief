@@ -40,7 +40,7 @@ Aplikacja służy do automatycznego tworzenia głębokich, merytorycznych skrót
 [GitHub Actions (cron)]
         │
         ▼
-[scripts/summarize-videos.ts (--limit=20 --hours=48)]
+[scripts/summarize-videos.ts (--limit=12 --hours=48)]
   ├── 1. Wczytuje aktywne kanały z config/channels.json (walidacja Zod)
   │      oraz instrukcję z config/summary-rules.md
   ├── 2. Pobiera feedy YouTube: https://www.youtube.com/feeds/videos.xml?channel_id=...
@@ -117,7 +117,7 @@ Na tabeli `public.video_summaries` włączony jest **Row Level Security (RLS)** 
 
 ## 5. Konwencje kodu i bezpieczeństwo
 - **Stack:** Next.js (App Router), TypeScript (`strict`), Tailwind CSS, `lucide-react`, `@google/genai`, `@supabase/supabase-js`, `zod`.
-- **Uruchamianie pipeline'u:** `npm run summarize:run` (domyślnie `--limit=20 --hours=48`) lub z własnymi parametrami, np. `npm run summarize:run -- --limit=3 --hours=72`.
+- **Uruchamianie pipeline'u:** `npm run summarize:run` (domyślnie `--limit=12 --hours=48`) lub z własnymi parametrami, np. `npm run summarize:run -- --limit=3 --hours=72`.
 - **Odporność na błędy i limity API:**
   - Każdy film przetwarzany jest w osobnym `try/catch` i zapisywany natychmiast po wygenerowaniu skrótu.
   - Kaskada modeli Gemini (`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`) chroni przed przejściowymi błędami limitów lub dostępności.
