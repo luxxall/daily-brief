@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, RefreshCw, RotateCcw, X } from "lucide-react";
+import { ArrowUp, CheckCheck, RefreshCw, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CategoryFilter,
@@ -12,7 +12,11 @@ import { InboxContentSkeleton } from "@/components/inbox-skeleton";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { VideoSummaryCard } from "@/components/video-summary-card";
 import { formatPolishPlural } from "@/lib/date-utils";
-import { fetchVideoSummaries, updateVideoSummaryFlags } from "@/lib/supabase";
+import {
+  fetchVideoSummaries,
+  updateVideoSummariesFlags,
+  updateVideoSummaryFlags,
+} from "@/lib/supabase";
 import {
   sortCategoriesCanonically,
   type InboxTab,
@@ -31,7 +35,7 @@ interface ToastState {
   message: string;
   variant: "info" | "error";
   undo?: {
-    videoId: string;
+    videoIds: string[];
     field: keyof VideoSummaryFlagPatch;
     value: boolean;
   };
@@ -151,7 +155,7 @@ export function VideoInbox({
         !options?.isUndo
       ) {
         showToast("Oznaczono jako przeczytane", "info", {
-          videoId,
+          videoIds: [videoId],
           field: "is_read",
           value: false,
         });
@@ -162,7 +166,7 @@ export function VideoInbox({
         !options?.isUndo
       ) {
         showToast("Usunięto z zapisanych", "info", {
-          videoId,
+          videoIds: [videoId],
           field: "is_saved",
           value: true,
         });
@@ -203,6 +207,100 @@ export function VideoInbox({
     [activeTab, showToast]
   );
 
+  const mutateFlagBatch = useCallback(
+    async (
+      videoIds: string[],
+      field: keyof VideoSummaryFlagPatch,
+      nextValue: boolean,
+      options?: { isUndo?: boolean }
+    ) => {
+      const targetIdSet = new Set(videoIds);
+      const targets = videosRef.current.filter(
+        (item) => targetIdSet.has(item.id) && item[field] !== nextValue
+      );
+      if (targets.length === 0) return;
+
+      const idsToUpdate = targets.map((item) => item.id);
+      const previousValues = new Map<string, boolean>(
+        targets.map((item) => [item.id, item[field]])
+      );
+      const seqById = new Map<string, number>();
+
+      for (const id of idsToUpdate) {
+        const seqKey = `${id}:${field}`;
+        const nextSeq = (mutationSeqRef.current.get(seqKey) ?? 0) + 1;
+        mutationSeqRef.current.set(seqKey, nextSeq);
+        seqById.set(id, nextSeq);
+      }
+
+      const updateIdSet = new Set(idsToUpdate);
+
+      // Optimistic update
+      setVideos((prev) =>
+        prev.map((item) =>
+          updateIdSet.has(item.id) ? { ...item, [field]: nextValue } : item
+        )
+      );
+
+      if (field === "is_read" && nextValue === true && !options?.isUndo) {
+        showToast(
+          `Oznaczono ${formatPolishPlural(
+            idsToUpdate.length,
+            "film",
+            "filmy",
+            "filmów"
+          )} jako przeczytane`,
+          "info",
+          {
+            videoIds: idsToUpdate,
+            field: "is_read",
+            value: false,
+          }
+        );
+      }
+
+      try {
+        const updatedRows = await updateVideoSummariesFlags(idsToUpdate, {
+          [field]: nextValue,
+        });
+        const updatedById = new Map(updatedRows.map((row) => [row.id, row]));
+
+        setVideos((prev) =>
+          prev.map((item) => {
+            const expectedSeq = seqById.get(item.id);
+            if (expectedSeq === undefined) return item;
+            if (mutationSeqRef.current.get(`${item.id}:${field}`) !== expectedSeq) {
+              return item;
+            }
+            const updated = updatedById.get(item.id);
+            return updated ? { ...item, [field]: updated[field] } : item;
+          })
+        );
+      } catch {
+        // Roll back only items whose latest mutation is still this batch
+        setVideos((prev) =>
+          prev.map((item) => {
+            const expectedSeq = seqById.get(item.id);
+            if (expectedSeq === undefined) return item;
+            if (mutationSeqRef.current.get(`${item.id}:${field}`) !== expectedSeq) {
+              return item;
+            }
+            const previousValue = previousValues.get(item.id);
+            return previousValue === undefined
+              ? item
+              : { ...item, [field]: previousValue };
+          })
+        );
+
+        showToast(
+          "Nie udało się zapisać zmian. Spróbuj ponownie.",
+          "error"
+        );
+      }
+    },
+    [showToast]
+  );
+
   const handleToggleRead = useCallback(
     (video: VideoSummary) => {
       void mutateFlag(video.id, "is_read", !video.is_read);
@@ -219,10 +317,14 @@ export function VideoInbox({
 
   const handleUndo = useCallback(() => {
     if (!toast?.undo) return;
-    const { videoId, field, value } = toast.undo;
+    const { videoIds, field, value } = toast.undo;
     clearToast();
-    void mutateFlag(videoId, field, value, { isUndo: true });
-  }, [toast, clearToast, mutateFlag]);
+    if (videoIds.length === 1) {
+      void mutateFlag(videoIds[0], field, value, { isUndo: true });
+    } else if (videoIds.length > 1) {
+      void mutateFlagBatch(videoIds, field, value, { isUndo: true });
+    }
+  }, [toast, clearToast, mutateFlag, mutateFlagBatch]);
 
   // Keep stream sorted newest first by published_at
   const sortedVideos = useMemo(() => {
@@ -302,6 +404,20 @@ export function VideoInbox({
       (item) => item.channel_name === effectiveChannel
     );
   }, [categoryFilteredVideos, effectiveChannel]);
+
+  const unreadVisibleVideos = useMemo(
+    () => visibleVideos.filter((item) => !item.is_read),
+    [visibleVideos]
+  );
+
+  const handleMarkAllAsRead = useCallback(() => {
+    if (unreadVisibleVideos.length === 0) return;
+    void mutateFlagBatch(
+      unreadVisibleVideos.map((item) => item.id),
+      "is_read",
+      true
+    );
+  }, [unreadVisibleVideos, mutateFlagBatch]);
 
   const hasActiveFilters = Boolean(effectiveCategory || effectiveChannel);
 
@@ -488,6 +604,28 @@ export function VideoInbox({
               />
             ) : (
               <>
+                <div className="space-y-3">
+                {unreadVisibleVideos.length > 0 && (
+                  <div className="flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={handleMarkAllAsRead}
+                      aria-label={`Oznacz wszystkie (${unreadVisibleVideos.length}) jako przeczytane`}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-line bg-card px-3.5 py-1.5 text-[13px] font-medium text-ink-secondary shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-line-strong hover:text-ink active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                      <CheckCheck
+                        className="h-4 w-4 shrink-0"
+                        strokeWidth={1.9}
+                        aria-hidden="true"
+                      />
+                      <span>Oznacz wszystkie jako przeczytane</span>
+                      <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none text-ink-muted">
+                        {unreadVisibleVideos.length}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 <section
                   aria-label="Lista skrótów filmów z YouTube"
                   className="space-y-3"
@@ -504,6 +642,7 @@ export function VideoInbox({
                     />
                   ))}
                 </section>
+              </div>
 
                 <footer className="pt-3 text-center">
                   <p className="text-[12.5px] text-ink-muted">

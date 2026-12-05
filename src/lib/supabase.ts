@@ -162,3 +162,60 @@ export async function updateVideoSummaryFlags(
     is_saved: Boolean(data.is_saved),
   };
 }
+
+const BATCH_UPDATE_CHUNK_SIZE = 50;
+
+/**
+ * Batch-updates `is_read` and/or `is_saved` for multiple video summaries
+ * via public anon key, chunked to stay well within PostgREST URL limits.
+ */
+export async function updateVideoSummariesFlags(
+  ids: string[],
+  patch: VideoSummaryFlagPatch
+): Promise<Array<Pick<VideoSummary, "id" | "is_read" | "is_saved">>> {
+  const uniqueIds = Array.from(new Set(ids));
+  if (uniqueIds.length === 0) {
+    return [];
+  }
+
+  const payload: VideoSummaryFlagPatch = {};
+  if (typeof patch.is_read === "boolean") {
+    payload.is_read = patch.is_read;
+  }
+  if (typeof patch.is_saved === "boolean") {
+    payload.is_saved = patch.is_saved;
+  }
+
+  if (Object.keys(payload).length === 0) {
+    throw new Error("Brak pól do zaktualizowania.");
+  }
+
+  const supabase = getSupabasePublicClient();
+  const updatedRows: Array<Pick<VideoSummary, "id" | "is_read" | "is_saved">> =
+    [];
+
+  for (let i = 0; i < uniqueIds.length; i += BATCH_UPDATE_CHUNK_SIZE) {
+    const chunk = uniqueIds.slice(i, i + BATCH_UPDATE_CHUNK_SIZE);
+    const { data, error } = await supabase
+      .from("video_summaries")
+      .update(payload)
+      .in("id", chunk)
+      .select("id, is_read, is_saved")
+      .returns<Array<{ id: string; is_read: boolean; is_saved: boolean }>>();
+
+    if (error) {
+      throw new Error(`Nie udało się zapisać zmian stanu: ${error.message}`);
+    }
+
+    for (const row of data ?? []) {
+      updatedRows.push({
+        id: String(row.id),
+        is_read: Boolean(row.is_read),
+        is_saved: Boolean(row.is_saved),
+      });
+    }
+  }
+
+  return updatedRows;
+}
+
