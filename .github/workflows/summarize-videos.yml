@@ -10,7 +10,7 @@ on:
       limit:
         description: "Maksymalna liczba nowych filmów do streszczenia w tym uruchomieniu"
         required: false
-        default: 12
+        default: 20
         type: number
 
 permissions:
@@ -24,7 +24,7 @@ jobs:
   summarize:
     name: Generate YouTube summaries
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -44,4 +44,4 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: npm run summarize:run -- --limit=${{ inputs.limit || 12 }}
+        run: npm run summarize:run -- --limit=${{ inputs.limit || 20 }}

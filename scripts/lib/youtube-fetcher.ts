@@ -240,6 +240,47 @@ export async function fetchAllChannelsFeed(
   };
 }
 
+/**
+ * Interleaves videos in round-robin order by channel (newest first within each channel,
+ * channels ordered by their freshest video) so high-volume channels cannot starve quieter ones.
+ */
+export function orderVideosRoundRobinByChannel(
+  videos: readonly FeedVideoCandidate[]
+): FeedVideoCandidate[] {
+  const sorted = [...videos].sort(
+    (a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt)
+  );
+
+  const queuesByChannel = new Map<string, FeedVideoCandidate[]>();
+  for (const video of sorted) {
+    const queue = queuesByChannel.get(video.channelId);
+    if (queue) {
+      queue.push(video);
+    } else {
+      queuesByChannel.set(video.channelId, [video]);
+    }
+  }
+
+  const queues = Array.from(queuesByChannel.values());
+  const ordered: FeedVideoCandidate[] = [];
+
+  for (let round = 0; ; round += 1) {
+    let addedInRound = false;
+    for (const queue of queues) {
+      const candidate = queue[round];
+      if (candidate) {
+        ordered.push(candidate);
+        addedInRound = true;
+      }
+    }
+    if (!addedInRound) {
+      break;
+    }
+  }
+
+  return ordered;
+}
+
 async function isShortViaEndpoint(videoId: string): Promise<boolean | null> {
   try {
     const response = await fetchWithTimeout(

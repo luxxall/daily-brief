@@ -13,7 +13,11 @@ import {
 } from "./lib/supabase-writer";
 import { sleep } from "./lib/text-utils";
 import type { TranscriptSource, VideoSummaryInsert } from "./lib/types";
-import { fetchAllChannelsFeed, fetchVideoTranscript } from "./lib/youtube-fetcher";
+import {
+  fetchAllChannelsFeed,
+  fetchVideoTranscript,
+  orderVideosRoundRobinByChannel,
+} from "./lib/youtube-fetcher";
 
 const INTER_VIDEO_DELAY_MS = 2_500;
 
@@ -71,13 +75,14 @@ async function main(): Promise<void> {
 
   const candidateIds = feedResult.candidates.map((c) => c.youtubeVideoId);
   const existingIds = await getExistingVideoIds(supabase, candidateIds);
-  const missingVideos = feedResult.candidates.filter(
-    (candidate) => !existingIds.has(candidate.youtubeVideoId)
+  const missingVideos = orderVideosRoundRobinByChannel(
+    feedResult.candidates.filter((candidate) => !existingIds.has(candidate.youtubeVideoId))
   );
+  const uniqueMissingChannels = new Set(missingVideos.map((v) => v.channelId)).size;
 
   console.log(
     `  Już w bazie: ${existingIds.size} | Nowe do przetworzenia: ${missingVideos.length} ` +
-      `(limit tego uruchomienia: ${options.limit})`
+      `(kanały: ${uniqueMissingChannels}, kolejność: round-robin, limit: ${options.limit})`
   );
 
   if (missingVideos.length === 0) {
