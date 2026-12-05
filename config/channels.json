@@ -1,0 +1,221 @@
+{
+  "channels": [
+    {
+      "id": "kanal-zero",
+      "name": "Kanał Zero",
+      "channelId": "UClhEl4bMD8_escGCCTmRAYg",
+      "category": "Polska i Publicystyka",
+      "active": true
+    },
+    {
+      "id": "kanal-zero-extra",
+      "name": "Kanał Zero Extra",
+      "channelId": "UCNbQpy2EqkiK0AUdyyr35vA",
+      "category": "Polska i Publicystyka",
+      "active": true
+    },
+    {
+      "id": "meritum",
+      "name": "Meritum",
+      "channelId": "UCh3--ltcPYgTFa5jG6QjY9Q",
+      "category": "Polska i Publicystyka",
+      "active": true
+    },
+    {
+      "id": "orb",
+      "name": "ORB",
+      "channelId": "UCW5bKAEBFWz1yHKUEw3VLFg",
+      "category": "Polska i Publicystyka",
+      "active": true
+    },
+    {
+      "id": "profesor-matczak",
+      "name": "Profesor Matczak",
+      "channelId": "UCT_jSt-yi3QfASXvhNJP7NQ",
+      "category": "Polska i Publicystyka",
+      "active": true
+    },
+    {
+      "id": "rymanowski-live",
+      "name": "Rymanowski Live",
+      "channelId": "UC4uWtFsAryV2p_UDvu0rraA",
+      "category": "Polska i Publicystyka",
+      "active": true
+    },
+    {
+      "id": "good-times-bad-times-polska",
+      "name": "Good Times Bad Times Polska",
+      "channelId": "UCTTzMDoVCbaX6K1CwKsRJsQ",
+      "category": "Świat i Geopolityka",
+      "active": true
+    },
+    {
+      "id": "historia-realna",
+      "name": "HISTORIA REALNA",
+      "channelId": "UCw6m0T0_F5DLfPzJHumplDw",
+      "category": "Świat i Geopolityka",
+      "active": true
+    },
+    {
+      "id": "polityka-zagraniczna-marcin-kusmierczyk",
+      "name": "Polityka Zagraniczna | Marcin Kuśmierczyk",
+      "channelId": "UCHD-eeo8AnqR--UUn52FUTg",
+      "category": "Świat i Geopolityka",
+      "active": true
+    },
+    {
+      "id": "strategy-future",
+      "name": "Strategy&Future",
+      "channelId": "UC0mqeu8Sak0_vMJ2yzrGAWg",
+      "category": "Świat i Geopolityka",
+      "active": true
+    },
+    {
+      "id": "infinitic",
+      "name": "Infinitic",
+      "channelId": "UCVGX3iO_0RBngYhKLOsRKuA",
+      "category": "Technologia i AI",
+      "active": true
+    },
+    {
+      "id": "komputer-swiat",
+      "name": "Komputer Świat",
+      "channelId": "UC90BoNcD4sBLNr6isweUExQ",
+      "category": "Technologia i AI",
+      "active": true
+    },
+    {
+      "id": "kuba-klawiter",
+      "name": "Kuba Klawiter",
+      "channelId": "UCLr4hMhk_2KE0GUBSBrspGA",
+      "category": "Technologia i AI",
+      "active": true
+    },
+    {
+      "id": "nieantyfan",
+      "name": "nieantyfan",
+      "channelId": "UCFGud6qsbaAjuP6WaXAJj3Q",
+      "category": "Technologia i AI",
+      "active": true
+    },
+    {
+      "id": "startuj-ai",
+      "name": "Startuj AI",
+      "channelId": "UC55Xsy8GIzfeO7CuxTwtYkg",
+      "category": "Technologia i AI",
+      "active": true
+    },
+    {
+      "id": "this-is-it-maciej-kawecki",
+      "name": "This Is IT - Maciej Kawecki",
+      "channelId": "UCk1qY09hkqTworXLBKd5M-w",
+      "category": "Technologia i AI",
+      "active": true
+    },
+    {
+      "id": "damian-olszewski-praktycznie-o-pieniadzach",
+      "name": "Damian Olszewski - Praktycznie o pieniądzach",
+      "channelId": "UCwKvys5yPdbGrotJHA_B3DQ",
+      "category": "Finanse i Gospodarka",
+      "active": true
+    },
+    {
+      "id": "marcin-iwuc",
+      "name": "Marcin Iwuć",
+      "channelId": "UCe8VykA_qDCBmg_08eIA8iQ",
+      "category": "Finanse i Gospodarka",
+      "active": true
+    },
+    {
+      "id": "zawod-inwestor",
+      "name": "Zawód Inwestor",
+      "channelId": "UCG4T6bLDq2TdAdRAp2GDOCw",
+      "category": "Finanse i Gospodarka",
+      "active": true
+    },
+    {
+      "id": "ciekawehistorie",
+      "name": "ciekawehistorie",
+      "channelId": "UCO8czxzBx4PxuTEolCBmq2w",
+      "category": "Nauka i Historia",
+      "active": true
+    },
+    {
+      "id": "nauka-to-lubie",
+      "name": "Nauka. To Lubię",
+      "channelId": "UCtcUMxUSMWUNBfOaKUv5cjg",
+      "category": "Nauka i Historia",
+      "active": true
+    },
+    {
+      "id": "scifun",
+      "name": "SciFun",
+      "channelId": "UCWTA5Yd0rAkQt5-9etIFoBA",
+      "category": "Nauka i Historia",
+      "active": true
+    },
+    {
+      "id": "uwaga-naukowy-belkot",
+      "name": "Uwaga! Naukowy Bełkot",
+      "channelId": "UC_7PqixGIdE-jjoHKMPYpGA",
+      "category": "Nauka i Historia",
+      "active": true
+    },
+    {
+      "id": "maciej-jermakow",
+      "name": "Maciej Jermakow",
+      "channelId": "UCrY5GWym4mJBkeDOULQg2Bw",
+      "category": "Motoryzacja",
+      "active": true
+    },
+    {
+      "id": "moto-doradca",
+      "name": "Moto Doradca",
+      "channelId": "UCG_hveTf7rEquJ3OLQ410Bw",
+      "category": "Motoryzacja",
+      "active": true
+    },
+    {
+      "id": "kacper-pitala",
+      "name": "Kacper Pitala",
+      "channelId": "UCLxESUhJKJ63L-T7SRN2NtQ",
+      "category": "Kultura i Rozrywka",
+      "active": true
+    },
+    {
+      "id": "na-galezi",
+      "name": "Na Gałęzi",
+      "channelId": "UCtecHyLSXoL3P-xgFsbQh-g",
+      "category": "Kultura i Rozrywka",
+      "active": true
+    },
+    {
+      "id": "nazwex",
+      "name": "Nazwex",
+      "channelId": "UCOMc9Krrp4QPNkG70XN1YjQ",
+      "category": "Kultura i Rozrywka",
+      "active": true
+    },
+    {
+      "id": "tvgry",
+      "name": "tvgry",
+      "channelId": "UCtGnMWpCcoRZVWxkVKp3Ulg",
+      "category": "Kultura i Rozrywka",
+      "active": true
+    },
+    {
+      "id": "zgrzyt",
+      "name": "Zgrzyt",
+      "channelId": "UCVIS8Tpp7RRALcCg6sPhvBg",
+      "category": "Kultura i Rozrywka",
+      "active": true
+    },
+    {
+      "id": "mosak-marcin",
+      "name": "Mosak Marcin",
+      "channelId": "UCGMXM2RS39k1UwyNVoyzHYw",
+      "category": "Inne",
+      "active": true
+    }
+  ]
+}

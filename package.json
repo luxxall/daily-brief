@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "digest:run": "tsx scripts/generate-digest.ts"
+    "summarize:run": "tsx scripts/summarize-videos.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

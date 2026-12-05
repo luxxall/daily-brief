@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { z } from "zod";
-import { SourcesFileSchema, type SourceConfig } from "./types";
+import { ChannelsFileSchema, type ChannelConfig } from "./types";
+
+export const DEFAULT_VIDEO_LIMIT = 12;
+export const DEFAULT_LOOKBACK_HOURS = 48;
 
 const EnvSchema = z.object({
   NEXT_PUBLIC_SUPABASE_URL: z
@@ -17,6 +20,11 @@ const EnvSchema = z.object({
 });
 
 export type PipelineEnv = z.infer<typeof EnvSchema>;
+
+export interface CliOptions {
+  limit: number;
+  hours: number;
+}
 
 export function getProjectRoot(): string {
   return process.cwd();
@@ -45,49 +53,95 @@ export function loadEnv(): PipelineEnv {
   return parsed.data;
 }
 
-export function loadActiveSources(): SourceConfig[] {
-  const sourcesPath = path.resolve(getProjectRoot(), "config/sources.json");
-  const raw = fs.readFileSync(sourcesPath, "utf-8");
+export function loadActiveChannels(): ChannelConfig[] {
+  const channelsPath = path.resolve(getProjectRoot(), "config/channels.json");
+  const raw = fs.readFileSync(channelsPath, "utf-8");
 
   let json: unknown;
   try {
     json = JSON.parse(raw);
   } catch (err) {
     throw new Error(
-      `Failed to parse config/sources.json as JSON: ${err instanceof Error ? err.message : String(err)}`
+      `Failed to parse config/channels.json as JSON: ${
+        err instanceof Error ? err.message : String(err)
+      }`
     );
   }
 
-  const parsed = SourcesFileSchema.safeParse(json);
+  const parsed = ChannelsFileSchema.safeParse(json);
   if (!parsed.success) {
     const details = parsed.error.issues
       .map((issue) => `  - ${issue.path.join(".")}: ${issue.message}`)
       .join("\n");
-    throw new Error(`Validation failed for config/sources.json:\n${details}`);
+    throw new Error(`Validation failed for config/channels.json:\n${details}`);
   }
 
-  return parsed.data.sources.filter((source) => source.active);
+  return parsed.data.channels.filter((channel) => channel.active);
 }
 
-export function loadEditorialRules(): string {
-  const rulesPath = path.resolve(getProjectRoot(), "config/editorial-rules.md");
+export function loadSummaryRules(): string {
+  const rulesPath = path.resolve(getProjectRoot(), "config/summary-rules.md");
   const rules = fs.readFileSync(rulesPath, "utf-8").trim();
   if (!rules) {
-    throw new Error("config/editorial-rules.md is empty");
+    throw new Error("config/summary-rules.md is empty");
   }
   return rules;
 }
 
-export function getWarsawDateString(date: Date = new Date()): string {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Warsaw",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  return formatter.format(date);
+export function parseCliArgs(argv: readonly string[]): CliOptions {
+  let limit = DEFAULT_VIDEO_LIMIT;
+  let hours = DEFAULT_LOOKBACK_HOURS;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+
+    if (arg.startsWith("--limit=")) {
+      const value = Number.parseInt(arg.slice("--limit=".length), 10);
+      if (!Number.isInteger(value) || value <= 0) {
+        throw new Error(`Nieprawidłowa wartość dla --limit: "${arg}" (wymagana dodatnia liczba całkowita).`);
+      }
+      limit = value;
+      continue;
+    }
+
+    if (arg === "--limit" && argv[i + 1] !== undefined) {
+      const raw = argv[i + 1];
+      const value = Number.parseInt(raw, 10);
+      if (!Number.isInteger(value) || value <= 0) {
+        throw new Error(`Nieprawidłowa wartość dla --limit: "${raw}" (wymagana dodatnia liczba całkowita).`);
+      }
+      limit = value;
+      i += 1;
+      continue;
+    }
+
+    if (arg.startsWith("--hours=")) {
+      const value = Number.parseFloat(arg.slice("--hours=".length));
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new Error(`Nieprawidłowa wartość dla --hours: "${arg}" (wymagana dodatnia liczba).`);
+      }
+      hours = value;
+      continue;
+    }
+
+    if (arg === "--hours" && argv[i + 1] !== undefined) {
+      const raw = argv[i + 1];
+      const value = Number.parseFloat(raw);
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new Error(`Nieprawidłowa wartość dla --hours: "${raw}" (wymagana dodatnia liczba).`);
+      }
+      hours = value;
+      i += 1;
+      continue;
+    }
+  }
+
+  return { limit, hours };
 }
 
-export function getCutoffDate(windowHours: number = 28, now: Date = new Date()): Date {
+export function getCutoffDate(
+  windowHours: number = DEFAULT_LOOKBACK_HOURS,
+  now: Date = new Date()
+): Date {
   return new Date(now.getTime() - windowHours * 60 * 60 * 1000);
 }

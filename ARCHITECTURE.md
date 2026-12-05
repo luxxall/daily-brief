@@ -1,7 +1,7 @@
-# Daily Brief — Architektura projektu
+# YouTube Video Summaries — Architektura projektu
 
 ## 1. Cel aplikacji
-**Daily Brief** to odizolowana aplikacja webowa prezentująca codzienne, zwięzłe podsumowania najważniejszych wiadomości po polsku. System automatycznie zbiera materiały ze zdefiniowanych źródeł (kanały RSS i YouTube), łączy powtarzające się wątki za pomocą modelu Gemini zgodnie z regułami redakcyjnymi, zapisuje gotowy raport w Supabase i serwuje go przez lekki frontend Next.js wdrożony na Vercel.
+Aplikacja służy do automatycznego tworzenia głębokich, merytorycznych skrótów pojedynczych filmów z wybranych kanałów YouTube w języku polskim. Każdy nowy film jest analizowany osobno (`1 film = 1 wywołanie Gemini`), bez spłycania treści i bez utraty konkretów. System zapisuje gotowe podsumowania w Supabase, a lekki frontend PWA na Vercel udostępnia je w modelu skrzynki odbiorczej (**Do przeczytania** / **Zapisane** / **Przeczytane**), pomagając szybko zdecydować, kiedy sam skrót w pełni wystarcza, a kiedy warto obejrzeć oryginalny materiał.
 
 ---
 
@@ -10,17 +10,25 @@
 ```text
 .
 ├── config/
-│   ├── sources.json               # Źródło prawdy: lista źródeł RSS i YouTube (walidowana przez Zod)
-│   └── editorial-rules.md         # Wytyczne redakcyjne dla promptu AI (kategorie, ton, limity)
+│   ├── channels.json                              # Lista śledzonych kanałów YouTube (walidowana przez Zod)
+│   └── summary-rules.md                           # Wytyczne dla modelu AI streszczającego pojedynczy film
 ├── scripts/
-│   └── generate-digest.ts         # Skrypt wsadowy (planowany): pobieranie źródeł -> Gemini -> Supabase
+│   ├── summarize-videos.ts                        # Główny skrypt wsadowy (CLI: --limit=N, --hours=H)
+│   └── lib/
+│       ├── config.ts                              # Wczytywanie .env, config/channels.json, config/summary-rules.md i flag CLI
+│       ├── types.ts                               # Schematy Zod, typy TS i JSON Schema dla Structured Output
+│       ├── text-utils.ts                          # Normalizacja tekstu, obsługa encji, timeouty HTTP, współbieżność
+│       ├── youtube-fetcher.ts                     # Pobieranie feedów Atom/RSS YouTube, filtrowanie Shorts i pobieranie napisów
+│       ├── gemini-summarizer.ts                   # Wywołanie Gemini API (@google/genai) z kaskadą fallback modeli
+│       └── supabase-writer.ts                     # Sprawdzanie istniejących youtube_video_id oraz zapis do video_summaries
 ├── supabase/
 │   └── migrations/
-│       └── 001_initial_schema.sql # Migracje SQL (schemat tabel, indeksy, polityki RLS)
+│       ├── 001_initial_schema.sql                 # Historyczna migracja początkowa
+│       └── 002_pivot_to_video_summaries.sql       # Docelowy schemat tabeli video_summaries, indeksy, RLS i uprawnienia kolumnowe
 ├── src/
-│   └── app/                       # Next.js App Router (strony, layout, komponenty UI)
-├── .env.example                   # Szablon zmiennych środowiskowych (bez sekretów)
-├── ARCHITECTURE.md                # Dokument referencyjny architektury (ten plik)
+│   └── app/                                       # Frontend Next.js (App Router / PWA na Vercel)
+├── .env.example                                   # Szablon zmiennych środowiskowych (bez sekretów)
+├── ARCHITECTURE.md                                # Dokument referencyjny architektury (ten plik)
 └── package.json
 ```
 
@@ -29,71 +37,91 @@
 ## 3. Przepływ danych
 
 ```text
-[GitHub Actions (cron dzienny)]
+[GitHub Actions (cron)]
         │
         ▼
-[scripts/generate-digest.ts]
-  ├── czyta config/sources.json (walidacja Zod)
-  ├── czyta config/editorial-rules.md
-  ├── pobiera wpisy z RSS (rss-parser) i kanałów YouTube (RSS/transkrypcje)
-  ├── wywołuje Gemini API (@google/genai) — deduplikacja, synteza, priorytety 1-5
-  └── zapisuje wynik w Supabase używając SUPABASE_SERVICE_ROLE_KEY
+[scripts/summarize-videos.ts (--limit=12 --hours=48)]
+  ├── 1. Wczytuje aktywne kanały z config/channels.json (walidacja Zod)
+  │      oraz instrukcję z config/summary-rules.md
+  ├── 2. Pobiera feedy YouTube: https://www.youtube.com/feeds/videos.xml?channel_id=...
+  │      • pomija Shorts (linki zawierające /shorts/ oraz tagi #shorts)
+  │      • odrzuca filmy starsze niż okno czasowe (--hours, domyślnie 48h)
+  ├── 3. Jednym zapytaniem do Supabase sprawdza, które youtube_video_id
+  │      już istnieją w tabeli video_summaries, i filtruje wyłącznie brakujące
+  └── 4. Dla każdego nowego filmu osobno (osobny blok try/catch, limit --limit):
+         ├── pobiera napisy / transkrypcję PL lub EN (limit bezpieczeństwa ~45 000 znaków);
+         │   w razie braku napisów przechodzi na tytuł + opis (transcript_source='description_fallback')
+         ├── wywołuje Gemini API (@google/genai, kaskada fallback modeli + Structured Output + Zod)
+         ├── natychmiast zapisuje wynik tego jednego filmu do public.video_summaries
+         │   (błąd na kolejnym filmie nie cofa już zapisanych rekordów)
+         └── odczekuje krótką pauzę (2–3 s) przed kolejnym filmem dla limitów RPM
         │
         ▼
-[Supabase PostgreSQL (digests + digest_items)]
-  └── RLS: publiczny SELECT (anon/authenticated), zapis wyłącznie service_role
+[Supabase PostgreSQL (public.video_summaries)]
+  ├── SELECT: dostępny dla anon i authenticated (RLS)
+  ├── UPDATE (wyłącznie kolumny is_read, is_saved): dostępny dla anon i authenticated
+  └── INSERT / pełny UPDATE / DELETE: wyłącznie service_role
         │
         ▼
-[Frontend Next.js (App Router) na Vercel]
-  └── czyta gotowe podsumowania przez NEXT_PUBLIC_SUPABASE_ANON_KEY
+[Frontend PWA Next.js na Vercel]
+  └── Inbox: Do przeczytania / Zapisane / Przeczytane
+      (korzysta wyłącznie z NEXT_PUBLIC_SUPABASE_ANON_KEY)
 ```
 
 ---
 
 ## 4. Schemat bazy danych (Supabase / PostgreSQL)
 
-Definicja znajduje się w `supabase/migrations/001_initial_schema.sql`.
+Aktualna definicja znajduje się w `supabase/migrations/002_pivot_to_video_summaries.sql`.
 
-### Tabela `public.digests`
-Przechowuje jedno wydanie dzienne.
-| Kolumna | Typ | Opis |
-| :--- | :--- | :--- |
-| `id` | `uuid` (PK) | Identyfikator wydania (`gen_random_uuid()`) |
-| `digest_date` | `date` (UNIQUE) | Data wydania (`YYYY-MM-DD`) |
-| `summary_intro` | `text` | Krótki wstęp podsumowujący dzień |
-| `items_count` | `integer` | Liczba wygenerowanych kart |
-| `sources_processed` | `integer` | Liczba przetworzonych źródeł |
-| `model_used` | `text` | Nazwa użytego modelu AI (np. `gemini-2.5-flash`) |
-| `created_at` | `timestamptz` | Czas utworzenia rekordu |
+### Tabela `public.video_summaries`
+Przechowuje dokładnie jeden rekord na przetworzony film YouTube (`youtube_video_id UNIQUE`).
 
-### Tabela `public.digest_items`
-Przechowuje poszczególne karty wiadomości powiązane z wydaniem.
-| Kolumna | Typ | Opis |
-| :--- | :--- | :--- |
-| `id` | `uuid` (PK) | Identyfikator karty |
-| `digest_id` | `uuid` (FK) | Relacja do `digests.id` (`ON DELETE CASCADE`) |
-| `category` | `text` | Kategoria (`Polska`, `Świat i Geopolityka`, `Technologia i AI`, `Gospodarka`, `F1`, `Rozrywka`) |
-| `title` | `text` | Faktograficzny tytuł bez clickbaitu |
-| `lead` | `text` | 1–2 zdania wprowadzenia |
-| `key_points` | `jsonb` | Tablica 3–4 krótkich punktów kluczowych (`string[]`) |
-| `priority` | `integer` | Priorytet `1–5` (gdzie `5` = najważniejsze) |
-| `sources` | `jsonb` | Tablica obiektów `{ title, url, source_name, type }` |
-| `created_at` | `timestamptz` | Czas utworzenia karty |
+| Kolumna | Typ | Ograniczenia / domyślna | Opis |
+| :--- | :--- | :--- | :--- |
+| `id` | `uuid` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Identyfikator rekordu |
+| `youtube_video_id` | `text` | `UNIQUE NOT NULL` | Unikalny identyfikator filmu YouTube (np. `dQw4w9WgXcQ`) |
+| `channel_id` | `text` | `NOT NULL` | Identyfikator kanału YouTube (`UC...`) |
+| `channel_name` | `text` | `NOT NULL` | Nazwa kanału z `config/channels.json` |
+| `category` | `text` | `NOT NULL` | Kategoria tematyczna kanału |
+| `title` | `text` | `NOT NULL` | Tytuł filmu z YouTube |
+| `thumbnail_url` | `text` | nullable | Adres miniatury filmu |
+| `video_url` | `text` | `NOT NULL` | Kanoniczny link `https://www.youtube.com/watch?v=...` |
+| `published_at` | `timestamptz` | `NOT NULL` | Data publikacji filmu |
+| `tldr` | `text` | `NOT NULL` | Zwięzłe sedno filmu (2–3 zdania) |
+| `key_takeaways` | `jsonb` | `NOT NULL` (tablica JSON) | Tablica 4–7 konkretnych głównych tez i wniosków |
+| `notable_facts` | `jsonb` | `NOT NULL DEFAULT '[]'::jsonb` (tablica JSON) | Tablica twardych liczb, faktów, nazwisk, źródeł lub narzędzi z filmu |
+| `worth_watching` | `text` | `NOT NULL CHECK IN ('summary_enough', 'worth_watching', 'must_watch')` | Uczciwa rekomendacja, czy skrót wystarcza, czy warto obejrzeć oryginał |
+| `worth_watching_reason` | `text` | `NOT NULL` | 1 zdanie konkretnego uzasadnienia oceny |
+| `transcript_source` | `text` | `NOT NULL CHECK IN ('transcript', 'description_fallback')` | Źródło tekstu wejściowego dla modelu AI |
+| `model_used` | `text` | nullable | Nazwa modelu Gemini użytego do wygenerowania skrótu |
+| `is_read` | `boolean` | `NOT NULL DEFAULT false` | Flaga przeczytania w inboxie |
+| `is_saved` | `boolean` | `NOT NULL DEFAULT false` | Flaga zapisania („na później” / zakładki) |
+| `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Czas zapisania skrótu w bazie |
 
-### Indeksy i bezpieczeństwo (RLS)
-- Indeksy: `digests(digest_date DESC)` oraz `digest_items(digest_id, priority DESC)`.
-- **Row Level Security (RLS):** włączone na obu tabelach:
-  - `SELECT`: dozwolony publicznie dla ról `anon` i `authenticated`.
-  - `INSERT` / `UPDATE` / `DELETE`: wyłącznie dla `service_role`.
+### Indeksy
+- `idx_video_summaries_published_at_desc` na `(published_at DESC)` — szybkie sortowanie strumienia od najnowszych filmów.
+- `idx_video_summaries_is_read_published_at_desc` na `(is_read, published_at DESC)` — wydajne widoki *Do przeczytania* i *Przeczytane*.
+- `idx_video_summaries_is_saved_published_at_desc` na `(is_saved, published_at DESC)` — wydajny widok *Zapisane*.
+
+### Bezpieczeństwo (RLS + uprawnienia kolumnowe)
+Na tabeli `public.video_summaries` włączony jest **Row Level Security (RLS)** połączony z zawężeniem uprawnień PostgreSQL:
+- **Odczyt (`SELECT`):** dozwolony dla ról `anon` i `authenticated`.
+- **Oznaczanie stanu z frontendu (`UPDATE`):** rolom `anon` i `authenticated` odebrano ogólne uprawnienie `UPDATE` na tabeli i nadano wyłącznie uprawnienie kolumnowe `GRANT UPDATE (is_read, is_saved) ON public.video_summaries TO anon, authenticated;` wraz z polityką RLS dla `UPDATE`. Frontend może więc odhaczać filmy jako przeczytane lub zapisane przez `NEXT_PUBLIC_SUPABASE_ANON_KEY`, bez możliwości modyfikacji treści skrótów i bez wystawiania `SUPABASE_SERVICE_ROLE_KEY`.
+- **Pełny zapis (`INSERT` / `UPDATE` / `DELETE`):** zastrzeżony wyłącznie dla `service_role` (używanego lokalnie przez `scripts/summarize-videos.ts` oraz w GitHub Actions).
 
 ---
 
 ## 5. Konwencje kodu i bezpieczeństwo
-- **Stack:** Next.js (App Router), TypeScript (`strict`), Tailwind CSS, `lucide-react`.
-- **Skrypty backendowe:** uruchamiane przez `tsx` (np. `npx tsx scripts/generate-digest.ts`), konfiguracja środowiska przez `dotenv`.
-- **Walidacja danych:** wszystkie dane wejściowe (`config/sources.json`) oraz odpowiedzi JSON z modelu AI walidowane za pomocą `zod` przed zapisem do bazy.
-- **Konfiguracja poza kodem:** lista źródeł i wytyczne redakcyjne żyją wyłącznie w `config/` — zmiana źródeł lub zasad nie wymaga modyfikacji logiki aplikacji.
+- **Stack:** Next.js (App Router), TypeScript (`strict`), Tailwind CSS, `lucide-react`, `@google/genai`, `@supabase/supabase-js`, `zod`.
+- **Uruchamianie pipeline'u:** `npm run summarize:run` (domyślnie `--limit=12 --hours=48`) lub z własnymi parametrami, np. `npm run summarize:run -- --limit=3 --hours=72`.
+- **Odporność na błędy i limity API:**
+  - Każdy film przetwarzany jest w osobnym `try/catch` i zapisywany natychmiast po wygenerowaniu skrótu.
+  - Kaskada modeli Gemini (`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`) chroni przed przejściowymi błędami limitów lub dostępności.
+  - Między kolejnymi filmami wykonywana jest pauza 2–3 s, aby bezpiecznie mieścić się w limitach RPM.
+- **Walidacja danych:** konfiguracja `config/channels.json`, zmienne środowiskowe oraz każda odpowiedź JSON z Gemini są walidowane przez `zod` przed zapisem do bazy.
+- **Konfiguracja poza kodem:** lista kanałów (`config/channels.json`) oraz reguły streszczania (`config/summary-rules.md`) żyją wyłącznie w `config/` — dodanie kanału lub dopracowanie promptu nie wymaga zmian w kodzie.
 - **Izolacja sekretów:**
   - `SUPABASE_SERVICE_ROLE_KEY` i `GEMINI_API_KEY` nigdy nie mogą trafić do kodu klienckiego ani mieć prefiksu `NEXT_PUBLIC_`.
   - Plik `.env.local` jest wykluczony z kontroli wersji (`.gitignore`); w repozytorium utrzymujemy wyłącznie `.env.example`.
-- **Izolacja projektu:** aplikacja korzysta z dedykowanego repozytorium GitHub (`daily-brief`), dedykowanej bazy Supabase oraz dedykowanego projektu Vercel.
+- **Izolacja projektu:** aplikacja korzysta z dedykowanego repozytorium GitHub, dedykowanej bazy Supabase oraz dedykowanego projektu Vercel.

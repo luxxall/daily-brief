@@ -1,93 +1,76 @@
-import { createClient } from "@supabase/supabase-js";
-import type { DigestItem } from "./types";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { VideoSummaryInsert } from "./types";
 
-export interface SaveDigestParams {
-  supabaseUrl: string;
-  serviceRoleKey: string;
-  digestDate: string; // YYYY-MM-DD (Europe/Warsaw)
-  summaryIntro: string;
-  items: readonly DigestItem[];
-  sourcesProcessed: number;
-  modelUsed: string;
-}
-
-export interface SaveDigestResult {
-  digestId: string;
-  digestDate: string;
-  itemsInserted: number;
-}
-
-export async function saveDigestIdempotently(
-  params: SaveDigestParams
-): Promise<SaveDigestResult> {
-  const supabase = createClient(params.supabaseUrl, params.serviceRoleKey, {
+export function createSupabaseAdminClient(
+  supabaseUrl: string,
+  serviceRoleKey: string
+): SupabaseClient {
+  return createClient(supabaseUrl, serviceRoleKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
     },
   });
+}
 
-  // 1. Atomic upsert on unique digest_date so re-runs on the same day never create duplicates.
-  const { data: digestRow, error: upsertError } = await supabase
-    .from("digests")
-    .upsert(
-      {
-        digest_date: params.digestDate,
-        summary_intro: params.summaryIntro,
-        items_count: params.items.length,
-        sources_processed: params.sourcesProcessed,
-        model_used: params.modelUsed,
-        created_at: new Date().toISOString(),
-      },
-      { onConflict: "digest_date" }
-    )
+/**
+ * Checks in a single Supabase query which youtube_video_id values
+ * already exist in public.video_summaries.
+ */
+export async function getExistingVideoIds(
+  supabase: SupabaseClient,
+  videoIds: readonly string[]
+): Promise<Set<string>> {
+  if (videoIds.length === 0) {
+    return new Set<string>();
+  }
+
+  const uniqueIds = Array.from(new Set(videoIds));
+  const { data, error } = await supabase
+    .from("video_summaries")
+    .select("youtube_video_id")
+    .in("youtube_video_id", uniqueIds);
+
+  if (error) {
+    throw new Error(
+      `Nie udało się sprawdzić istniejących filmów w public.video_summaries: ${error.message}`
+    );
+  }
+
+  const existing = new Set<string>();
+  for (const row of data ?? []) {
+    if (typeof row.youtube_video_id === "string" && row.youtube_video_id.length > 0) {
+      existing.add(row.youtube_video_id);
+    }
+  }
+
+  return existing;
+}
+
+/**
+ * Immediately saves a single generated video summary into public.video_summaries.
+ */
+export async function saveVideoSummary(
+  supabase: SupabaseClient,
+  record: VideoSummaryInsert
+): Promise<{ id: string | null; inserted: boolean }> {
+  const { data, error } = await supabase
+    .from("video_summaries")
+    .upsert(record, {
+      onConflict: "youtube_video_id",
+      ignoreDuplicates: true,
+    })
     .select("id")
-    .single();
+    .maybeSingle();
 
-  if (upsertError || !digestRow?.id) {
+  if (error) {
     throw new Error(
-      `Nie udało się zapisać rekordu w tabeli digests: ${
-        upsertError?.message ?? "brak zwróconego ID"
-      }`
-    );
-  }
-
-  const digestId = String(digestRow.id);
-
-  // 2. Remove any previous items for this digest_id before inserting the fresh batch.
-  const { error: deleteError } = await supabase
-    .from("digest_items")
-    .delete()
-    .eq("digest_id", digestId);
-
-  if (deleteError) {
-    throw new Error(
-      `Nie udało się wyczyścić poprzednich kart w digest_items (digest_id=${digestId}): ${deleteError.message}`
-    );
-  }
-
-  // 3. Insert newly synthesized cards.
-  const rows = params.items.map((item) => ({
-    digest_id: digestId,
-    category: item.category,
-    title: item.title,
-    lead: item.lead,
-    key_points: item.key_points,
-    priority: item.priority,
-    sources: item.sources,
-  }));
-
-  const { error: insertError } = await supabase.from("digest_items").insert(rows);
-
-  if (insertError) {
-    throw new Error(
-      `Nie udało się wstawić kart do tabeli digest_items (digest_id=${digestId}): ${insertError.message}`
+      `Nie udało się zapisać skrótu dla filmu ${record.youtube_video_id}: ${error.message}`
     );
   }
 
   return {
-    digestId,
-    digestDate: params.digestDate,
-    itemsInserted: rows.length,
+    id: data?.id ? String(data.id) : null,
+    inserted: Boolean(data?.id),
   };
 }

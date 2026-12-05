@@ -1,7 +1,7 @@
 import Parser from "rss-parser";
 import {
   DEFAULT_HTTP_TIMEOUT_MS,
-  MAX_ITEM_CONTENT_CHARS,
+  MAX_TRANSCRIPT_CHARS,
   decodeHtmlEntities,
   decodeResponseBuffer,
   fetchWithTimeout,
@@ -10,15 +10,26 @@ import {
   stripHtml,
   truncateText,
 } from "./text-utils";
-import type { RawContentItem, YoutubeSourceConfig } from "./types";
+import type {
+  ChannelConfig,
+  ChannelFetchReport,
+  FeedVideoCandidate,
+  VideoTranscriptResult,
+} from "./types";
 
 const YT_FEED_TIMEOUT_MS = 10_000;
-const YT_VIDEO_CONCURRENCY = 3;
-const MAX_VIDEOS_PER_CHANNEL = 10;
+const CHANNEL_FEED_CONCURRENCY = 5;
+
+interface YoutubeMediaThumbnail {
+  $?: {
+    url?: string;
+  };
+}
 
 interface YoutubeMediaGroup {
   "media:description"?: string[];
   "media:title"?: string[];
+  "media:thumbnail"?: YoutubeMediaThumbnail[];
 }
 
 interface YoutubeFeedItem extends Parser.Item {
@@ -78,6 +89,155 @@ function isLikelyShortByMetadata(title: string, description: string, url: string
   }
   const combined = `${title} ${description}`;
   return /(?:^|\s)#shorts?\b/i.test(combined);
+}
+
+function extractThumbnailUrl(item: YoutubeFeedItem, videoId: string): string {
+  const fromMedia = item["media:group"]?.["media:thumbnail"]?.[0]?.$?.url?.trim();
+  if (fromMedia) {
+    return fromMedia;
+  }
+  return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+}
+
+export async function fetchChannelFeedVideos(
+  channel: ChannelConfig,
+  cutoffDate: Date
+): Promise<FeedVideoCandidate[]> {
+  const feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(
+    channel.channelId
+  )}`;
+
+  const response = await fetchWithTimeout(
+    feedUrl,
+    {
+      headers: {
+        Accept: "application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+      },
+    },
+    YT_FEED_TIMEOUT_MS
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `HTTP ${response.status} ${response.statusText} dla feedu YouTube (${channel.channelId})`
+    );
+  }
+
+  const buffer = await response.arrayBuffer();
+  const xml = decodeResponseBuffer(buffer, response.headers.get("content-type"));
+  const feed = await youtubeFeedParser.parseString(xml);
+
+  const candidates: FeedVideoCandidate[] = [];
+
+  for (const item of feed.items ?? []) {
+    const rawDate = item.isoDate ?? item.pubDate;
+    if (!rawDate) continue;
+    const publishedAt = new Date(rawDate);
+    if (Number.isNaN(publishedAt.getTime()) || publishedAt < cutoffDate) {
+      continue;
+    }
+
+    const rawLink = item.link?.trim() ?? "";
+    if (rawLink.toLowerCase().includes("/shorts/")) {
+      continue;
+    }
+
+    const videoId = extractVideoId(item);
+    const title = normalizeWhitespace(stripHtml(item.title ?? ""));
+    if (!videoId || !title) continue;
+
+    const rawDescription =
+      item["media:group"]?.["media:description"]?.[0] ?? item.contentSnippet ?? "";
+    const description = normalizeWhitespace(stripHtml(rawDescription));
+
+    if (isLikelyShortByMetadata(title, description, rawLink)) {
+      continue;
+    }
+
+    candidates.push({
+      youtubeVideoId: videoId,
+      channelId: channel.channelId,
+      channelName: channel.name,
+      category: channel.category,
+      title,
+      thumbnailUrl: extractThumbnailUrl(item, videoId),
+      videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
+      description,
+      publishedAt: publishedAt.toISOString(),
+    });
+  }
+
+  return candidates;
+}
+
+export interface FetchAllFeedsResult {
+  candidates: FeedVideoCandidate[];
+  channelsSucceeded: number;
+  channelsFailed: number;
+  reports: ChannelFetchReport[];
+}
+
+export async function fetchAllChannelsFeed(
+  channels: readonly ChannelConfig[],
+  cutoffDate: Date
+): Promise<FetchAllFeedsResult> {
+  const allCandidates: FeedVideoCandidate[] = [];
+
+  const reports = await mapWithConcurrency(
+    channels,
+    CHANNEL_FEED_CONCURRENCY,
+    async (channel): Promise<ChannelFetchReport> => {
+      try {
+        const items = await fetchChannelFeedVideos(channel, cutoffDate);
+        allCandidates.push(...items);
+
+        if (items.length > 0) {
+          console.log(`  [YT] ${channel.name}: ${items.length} film(ów) w oknie czasowym`);
+        }
+
+        return {
+          channelId: channel.channelId,
+          channelName: channel.name,
+          success: true,
+          candidatesCount: items.length,
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(`  [WARN] Kanał "${channel.name}" nie powiódł się: ${message}`);
+
+        return {
+          channelId: channel.channelId,
+          channelName: channel.name,
+          success: false,
+          candidatesCount: 0,
+          error: message,
+        };
+      }
+    }
+  );
+
+  // Deduplicate by youtubeVideoId and sort newest first
+  const seenIds = new Set<string>();
+  const uniqueCandidates: FeedVideoCandidate[] = [];
+  for (const candidate of allCandidates) {
+    if (seenIds.has(candidate.youtubeVideoId)) continue;
+    seenIds.add(candidate.youtubeVideoId);
+    uniqueCandidates.push(candidate);
+  }
+
+  uniqueCandidates.sort(
+    (a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt)
+  );
+
+  const channelsSucceeded = reports.filter((r) => r.success).length;
+  const channelsFailed = reports.length - channelsSucceeded;
+
+  return {
+    candidates: uniqueCandidates,
+    channelsSucceeded,
+    channelsFailed,
+    reports,
+  };
 }
 
 async function isShortViaEndpoint(videoId: string): Promise<boolean | null> {
@@ -293,15 +453,9 @@ async function downloadCaptionTrack(baseUrl: string): Promise<string | null> {
   }
 }
 
-interface VideoInspectionResult {
-  isShort: boolean;
-  transcript: string | null;
-  language: string | null;
-}
-
-async function inspectVideoAndFetchTranscript(
+export async function fetchVideoTranscript(
   videoId: string
-): Promise<VideoInspectionResult> {
+): Promise<VideoTranscriptResult> {
   let player = await fetchPlayerResponseViaInnertube(videoId);
   let tracks = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
 
@@ -317,152 +471,39 @@ async function inspectVideoAndFetchTranscript(
     }
   }
 
+  const rawShortDesc = player?.videoDetails?.shortDescription;
+  const playerDescription = rawShortDesc ? normalizeWhitespace(stripHtml(rawShortDesc)) : null;
+
   const lengthSeconds = Number.parseInt(player?.videoDetails?.lengthSeconds ?? "", 10);
   if (Number.isFinite(lengthSeconds) && lengthSeconds > 0 && lengthSeconds <= 185) {
     const shortCheck = await isShortViaEndpoint(videoId);
     if (shortCheck === true || (shortCheck === null && lengthSeconds <= 65)) {
-      return { isShort: true, transcript: null, language: null };
+      return {
+        isShort: true,
+        transcript: null,
+        language: null,
+        playerDescription,
+      };
     }
   }
 
   const preferred = pickPreferredCaptionTrack(tracks);
   if (!preferred?.baseUrl) {
-    return { isShort: false, transcript: null, language: null };
+    return {
+      isShort: false,
+      transcript: null,
+      language: null,
+      playerDescription,
+    };
   }
 
-  const transcript = await downloadCaptionTrack(preferred.baseUrl);
+  const rawTranscript = await downloadCaptionTrack(preferred.baseUrl);
+  const transcript = rawTranscript ? truncateText(rawTranscript, MAX_TRANSCRIPT_CHARS) : null;
+
   return {
     isShort: false,
     transcript,
     language: preferred.languageCode ?? null,
+    playerDescription,
   };
-}
-
-export async function fetchYoutubeSource(
-  source: YoutubeSourceConfig,
-  cutoffDate: Date
-): Promise<RawContentItem[]> {
-  const feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(
-    source.channelId
-  )}`;
-
-  const response = await fetchWithTimeout(
-    feedUrl,
-    {
-      headers: {
-        Accept: "application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
-      },
-    },
-    YT_FEED_TIMEOUT_MS
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `HTTP ${response.status} ${response.statusText} for YouTube feed ${feedUrl}`
-    );
-  }
-
-  const buffer = await response.arrayBuffer();
-  const xml = decodeResponseBuffer(buffer, response.headers.get("content-type"));
-  const feed = await youtubeFeedParser.parseString(xml);
-
-  const candidates: Array<{
-    videoId: string;
-    title: string;
-    url: string;
-    description: string;
-    publishedAt: Date;
-  }> = [];
-
-  for (const item of feed.items ?? []) {
-    const rawDate = item.isoDate ?? item.pubDate;
-    if (!rawDate) continue;
-    const publishedAt = new Date(rawDate);
-    if (Number.isNaN(publishedAt.getTime()) || publishedAt < cutoffDate) {
-      continue;
-    }
-
-    const videoId = extractVideoId(item);
-    const title = normalizeWhitespace(stripHtml(item.title ?? ""));
-    if (!videoId || !title) continue;
-
-    const url = item.link?.trim() || `https://www.youtube.com/watch?v=${videoId}`;
-    const rawDescription =
-      item["media:group"]?.["media:description"]?.[0] ?? item.contentSnippet ?? "";
-    const description = normalizeWhitespace(stripHtml(rawDescription));
-
-    if (isLikelyShortByMetadata(title, description, url)) {
-      continue;
-    }
-
-    candidates.push({ videoId, title, url, description, publishedAt });
-  }
-
-  candidates.sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
-  const selected = candidates.slice(0, MAX_VIDEOS_PER_CHANNEL);
-
-  const inspected = await mapWithConcurrency(
-    selected,
-    YT_VIDEO_CONCURRENCY,
-    async (video): Promise<RawContentItem | null> => {
-      let inspection: VideoInspectionResult = {
-        isShort: false,
-        transcript: null,
-        language: null,
-      };
-
-      try {
-        inspection = await inspectVideoAndFetchTranscript(video.videoId);
-      } catch (err) {
-        console.warn(
-          `  [YT WARN] ${source.name} (${video.videoId}): błąd pobierania napisów — fallback na opis (${
-            err instanceof Error ? err.message : String(err)
-          })`
-        );
-      }
-
-      if (inspection.isShort) {
-        return null;
-      }
-
-      if (inspection.transcript) {
-        const descriptionPrefix = video.description
-          ? `Opis: ${truncateText(video.description, 800)}\n\n`
-          : "";
-        const combined = `${descriptionPrefix}Transkrypcja (${inspection.language ?? "auto"}):\n${inspection.transcript}`;
-
-        return {
-          sourceId: source.id,
-          sourceName: source.name,
-          sourceType: "youtube",
-          sourceCategory: source.category,
-          sourcePriority: source.priority,
-          title: video.title,
-          url: `https://www.youtube.com/watch?v=${video.videoId}`,
-          publishedAt: video.publishedAt.toISOString(),
-          content: truncateText(combined, MAX_ITEM_CONTENT_CHARS),
-          contentOrigin: "youtube_transcript",
-        };
-      }
-
-      const fallbackContent = video.description
-        ? `${video.title}\n\nOpis filmu: ${video.description}`
-        : video.title;
-
-      return {
-        sourceId: source.id,
-        sourceName: source.name,
-        sourceType: "youtube",
-        sourceCategory: source.category,
-        sourcePriority: source.priority,
-        title: video.title,
-        url: `https://www.youtube.com/watch?v=${video.videoId}`,
-        publishedAt: video.publishedAt.toISOString(),
-        content: truncateText(fallbackContent, MAX_ITEM_CONTENT_CHARS),
-        contentOrigin: "youtube_description",
-      };
-    }
-  );
-
-  return inspected.filter((item): item is RawContentItem => item !== null);
 }

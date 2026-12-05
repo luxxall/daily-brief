@@ -1,167 +1,140 @@
 import { z } from "zod";
 
-export const CATEGORIES = [
-  "Polska",
-  "Świat i Geopolityka",
-  "Technologia i AI",
-  "Gospodarka",
-  "F1",
-  "Gry",
+export const WORTH_WATCHING_VALUES = [
+  "summary_enough",
+  "worth_watching",
+  "must_watch",
 ] as const;
 
-export type Category = (typeof CATEGORIES)[number];
+export type WorthWatching = (typeof WORTH_WATCHING_VALUES)[number];
 
-export const CategorySchema = z.enum(CATEGORIES);
+export const TRANSCRIPT_SOURCE_VALUES = [
+  "transcript",
+  "description_fallback",
+] as const;
 
-const BaseSourceSchema = z.object({
+export type TranscriptSource = (typeof TRANSCRIPT_SOURCE_VALUES)[number];
+
+export const ChannelConfigSchema = z.object({
   id: z.string().trim().min(1),
   name: z.string().trim().min(1),
-  category: CategorySchema,
-  priority: z.number().int().min(1).max(5),
+  channelId: z.string().trim().min(1),
+  category: z.string().trim().min(1),
   active: z.boolean(),
 });
 
-export const RssSourceSchema = BaseSourceSchema.extend({
-  type: z.literal("rss"),
-  url: z.string().trim().url(),
+export const ChannelsFileSchema = z.object({
+  channels: z.array(ChannelConfigSchema),
 });
 
-export const YoutubeSourceSchema = BaseSourceSchema.extend({
-  type: z.literal("youtube"),
-  channelId: z.string().trim().min(1),
-});
+export type ChannelConfig = z.infer<typeof ChannelConfigSchema>;
+export type ChannelsFile = z.infer<typeof ChannelsFileSchema>;
 
-export const SourceConfigSchema = z.discriminatedUnion("type", [
-  RssSourceSchema,
-  YoutubeSourceSchema,
-]);
-
-export const SourcesFileSchema = z.object({
-  version: z.number().int().positive(),
-  sources: z.array(SourceConfigSchema),
-});
-
-export type RssSourceConfig = z.infer<typeof RssSourceSchema>;
-export type YoutubeSourceConfig = z.infer<typeof YoutubeSourceSchema>;
-export type SourceConfig = z.infer<typeof SourceConfigSchema>;
-export type SourcesFile = z.infer<typeof SourcesFileSchema>;
-
-export interface RawContentItem {
-  sourceId: string;
-  sourceName: string;
-  sourceType: "rss" | "youtube";
-  sourceCategory: Category;
-  sourcePriority: number;
+export interface FeedVideoCandidate {
+  youtubeVideoId: string;
+  channelId: string;
+  channelName: string;
+  category: string;
   title: string;
-  url: string;
+  thumbnailUrl: string;
+  videoUrl: string;
+  description: string;
   publishedAt: string; // ISO 8601
-  content: string;
-  contentOrigin: "rss_feed" | "rss_article" | "youtube_transcript" | "youtube_description";
 }
 
-export interface SourceFetchReport {
-  sourceId: string;
-  sourceName: string;
-  sourceType: "rss" | "youtube";
+export interface ChannelFetchReport {
+  channelId: string;
+  channelName: string;
   success: boolean;
-  itemsCount: number;
+  candidatesCount: number;
   error?: string;
 }
 
-export const DigestItemSourceSchema = z.object({
-  title: z.string().trim().min(1),
-  url: z.string().trim().url(),
-  source_name: z.string().trim().min(1),
-  type: z.enum(["rss", "youtube"]),
+export interface VideoTranscriptResult {
+  isShort: boolean;
+  transcript: string | null;
+  language: string | null;
+  playerDescription: string | null;
+}
+
+export const GeminiVideoSummarySchema = z.object({
+  tldr: z.string().trim().min(1),
+  key_takeaways: z.array(z.string().trim().min(1)).min(1).max(7),
+  notable_facts: z.array(z.string().trim().min(1)).default([]),
+  worth_watching: z.enum(WORTH_WATCHING_VALUES),
+  worth_watching_reason: z.string().trim().min(1),
 });
 
-export const DigestItemSchema = z.object({
-  category: CategorySchema,
-  title: z.string().trim().min(1).max(160),
-  lead: z.string().trim().min(1),
-  key_points: z.array(z.string().trim().min(1)).min(3).max(4),
-  priority: z.number().int().min(1).max(5),
-  sources: z.array(DigestItemSourceSchema).min(1),
+export const GeminiFullTranscriptSummarySchema = GeminiVideoSummarySchema.extend({
+  key_takeaways: z.array(z.string().trim().min(1)).min(4).max(7),
 });
 
-export const GeminiDigestResponseSchema = z.object({
-  summary_intro: z.string().trim().min(1),
-  items: z.array(DigestItemSchema).min(1),
-});
+export type GeminiVideoSummary = z.infer<typeof GeminiVideoSummarySchema>;
 
-export type DigestItemSource = z.infer<typeof DigestItemSourceSchema>;
-export type DigestItem = z.infer<typeof DigestItemSchema>;
-export type GeminiDigestResponse = z.infer<typeof GeminiDigestResponseSchema>;
+export interface VideoSummaryInsert {
+  youtube_video_id: string;
+  channel_id: string;
+  channel_name: string;
+  category: string;
+  title: string;
+  thumbnail_url: string | null;
+  video_url: string;
+  published_at: string;
+  tldr: string;
+  key_takeaways: string[];
+  notable_facts: string[];
+  worth_watching: WorthWatching;
+  worth_watching_reason: string;
+  transcript_source: TranscriptSource;
+  model_used: string;
+}
 
 /**
  * Compact JSON Schema passed to Gemini Interactions API `response_format.schema`.
- * Avoids nested minItems/maxItems and integer min/max bounds that trigger
- * Gemini's FSM state-limit 400 error; exact bounds are enforced by Zod afterwards.
+ * Keeps structure flat and avoids tight minItems/maxItems FSM limits;
+ * exact array length bounds are validated by Zod immediately after parsing.
  */
-export const DIGEST_RESPONSE_JSON_SCHEMA = {
+export const VIDEO_SUMMARY_JSON_SCHEMA = {
   type: "object",
   properties: {
-    summary_intro: {
+    tldr: {
       type: "string",
-      description: "2-3 concise Polish sentences summarizing the day.",
+      description:
+        "2-3 concise, information-dense Polish sentences capturing the core thesis and conclusion without meta-commentary.",
     },
-    items: {
+    key_takeaways: {
       type: "array",
-      description: "10-20 deduplicated news cards sorted by priority desc.",
+      description:
+        "4-7 concrete, self-contained key theses or conclusions in Polish (fewer only if description_fallback has minimal info).",
       items: {
-        type: "object",
-        properties: {
-          category: {
-            type: "string",
-            enum: [...CATEGORIES],
-          },
-          title: {
-            type: "string",
-            description: "Factual Polish headline, max 90 chars, no clickbait.",
-          },
-          lead: {
-            type: "string",
-            description: "1-2 Polish sentences explaining the core fact.",
-          },
-          key_points: {
-            type: "array",
-            description: "3-4 short factual bullet points.",
-            items: {
-              type: "string",
-            },
-          },
-          priority: {
-            type: "integer",
-            description: "Integer priority from 1 to 5 (5 = highest).",
-          },
-          sources: {
-            type: "array",
-            description: "All merged source materials for this story.",
-            items: {
-              type: "object",
-              properties: {
-                title: { type: "string" },
-                url: { type: "string" },
-                source_name: { type: "string" },
-                type: {
-                  type: "string",
-                  enum: ["rss", "youtube"],
-                },
-              },
-              required: ["title", "url", "source_name", "type"],
-            },
-          },
-        },
-        required: [
-          "category",
-          "title",
-          "lead",
-          "key_points",
-          "priority",
-          "sources",
-        ],
+        type: "string",
       },
     },
+    notable_facts: {
+      type: "array",
+      description:
+        "Hard numbers, statistics, dates, names, institutions, reports, tools, or sources explicitly mentioned in the video (empty array if none).",
+      items: {
+        type: "string",
+      },
+    },
+    worth_watching: {
+      type: "string",
+      enum: [...WORTH_WATCHING_VALUES],
+      description:
+        "Honest recommendation: summary_enough, worth_watching, or must_watch.",
+    },
+    worth_watching_reason: {
+      type: "string",
+      description:
+        "Exactly 1 concise Polish sentence justifying the worth_watching verdict.",
+    },
   },
-  required: ["summary_intro", "items"],
+  required: [
+    "tldr",
+    "key_takeaways",
+    "notable_facts",
+    "worth_watching",
+    "worth_watching_reason",
+  ],
 } as const;
