@@ -1,12 +1,13 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
-  parseKeyPoints,
-  parseSources,
-  type Digest,
-  type DigestDateEntry,
-  type DigestItem,
-  type DigestWithItems,
-} from "@/types/digest";
+  getSafeThumbnailUrl,
+  getSafeVideoUrl,
+  parseStringArray,
+  parseTranscriptSource,
+  parseWorthWatching,
+  type VideoSummary,
+  type VideoSummaryFlagPatch,
+} from "@/types/video-summary";
 
 let cachedClient: SupabaseClient | null = null;
 
@@ -32,112 +33,132 @@ function getSupabasePublicClient(): SupabaseClient {
   return cachedClient;
 }
 
-interface RawDigestRow {
+interface RawVideoSummaryRow {
   id: string;
-  digest_date: string;
-  summary_intro: string;
-  items_count: number;
-  sources_processed: number;
-  model_used: string;
-  created_at: string;
-}
-
-interface RawDigestItemRow {
-  id: string;
-  digest_id: string;
+  youtube_video_id: string;
+  channel_id: string;
+  channel_name: string;
   category: string;
   title: string;
-  lead: string;
-  key_points: unknown;
-  priority: number;
-  sources: unknown;
+  thumbnail_url: string | null;
+  video_url: string;
+  published_at: string;
+  tldr: string;
+  key_takeaways: unknown;
+  notable_facts: unknown;
+  worth_watching: unknown;
+  worth_watching_reason: string;
+  transcript_source: unknown;
+  model_used: string | null;
+  is_read: boolean;
+  is_saved: boolean;
   created_at: string;
 }
 
-function mapDigestRow(row: RawDigestRow): Digest {
-  return {
-    id: String(row.id),
-    digest_date: String(row.digest_date),
-    summary_intro: String(row.summary_intro),
-    items_count: Number(row.items_count ?? 0),
-    sources_processed: Number(row.sources_processed ?? 0),
-    model_used: String(row.model_used ?? ""),
-    created_at: String(row.created_at),
-  };
-}
+const VIDEO_SUMMARY_SELECT_COLUMNS = [
+  "id",
+  "youtube_video_id",
+  "channel_id",
+  "channel_name",
+  "category",
+  "title",
+  "thumbnail_url",
+  "video_url",
+  "published_at",
+  "tldr",
+  "key_takeaways",
+  "notable_facts",
+  "worth_watching",
+  "worth_watching_reason",
+  "transcript_source",
+  "model_used",
+  "is_read",
+  "is_saved",
+  "created_at",
+].join(", ");
 
-function mapDigestItemRow(row: RawDigestItemRow): DigestItem {
+function mapVideoSummaryRow(row: RawVideoSummaryRow): VideoSummary {
+  const youtubeVideoId = String(row.youtube_video_id);
+  const rawThumbnail =
+    typeof row.thumbnail_url === "string" ? row.thumbnail_url : null;
+
   return {
     id: String(row.id),
-    digest_id: String(row.digest_id),
+    youtube_video_id: youtubeVideoId,
+    channel_id: String(row.channel_id),
+    channel_name: String(row.channel_name),
     category: String(row.category),
     title: String(row.title),
-    lead: String(row.lead),
-    key_points: parseKeyPoints(row.key_points),
-    priority: Number(row.priority),
-    sources: parseSources(row.sources),
+    thumbnail_url: getSafeThumbnailUrl(rawThumbnail, youtubeVideoId),
+    video_url: getSafeVideoUrl(String(row.video_url ?? ""), youtubeVideoId),
+    published_at: String(row.published_at),
+    tldr: String(row.tldr),
+    key_takeaways: parseStringArray(row.key_takeaways),
+    notable_facts: parseStringArray(row.notable_facts),
+    worth_watching: parseWorthWatching(row.worth_watching),
+    worth_watching_reason: String(row.worth_watching_reason ?? ""),
+    transcript_source: parseTranscriptSource(row.transcript_source),
+    model_used: typeof row.model_used === "string" ? row.model_used : null,
+    is_read: Boolean(row.is_read),
+    is_saved: Boolean(row.is_saved),
     created_at: String(row.created_at),
   };
 }
 
-export async function fetchRecentDigestDates(
-  limit = 7
-): Promise<DigestDateEntry[]> {
+export async function fetchVideoSummaries(limit = 200): Promise<VideoSummary[]> {
   const supabase = getSupabasePublicClient();
 
   const { data, error } = await supabase
-    .from("digests")
-    .select("digest_date, items_count")
-    .order("digest_date", { ascending: false })
-    .limit(limit);
+    .from("video_summaries")
+    .select(VIDEO_SUMMARY_SELECT_COLUMNS)
+    .order("published_at", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(limit)
+    .returns<RawVideoSummaryRow[]>();
 
   if (error) {
-    throw new Error(`Nie udało się pobrać listy wydań: ${error.message}`);
+    throw new Error(`Nie udało się pobrać skrótów filmów: ${error.message}`);
   }
 
-  return (data ?? []).map((row) => ({
-    digest_date: String(row.digest_date),
-    items_count: Number(row.items_count ?? 0),
-  }));
+  return (data ?? []).map(mapVideoSummaryRow);
 }
 
-export async function fetchDigestByDate(
-  digestDate: string
-): Promise<DigestWithItems | null> {
+/**
+ * Updates only `is_read` and/or `is_saved` columns via public anon key,
+ * respecting PostgreSQL column-level UPDATE grants and RLS policies.
+ */
+export async function updateVideoSummaryFlags(
+  id: string,
+  patch: VideoSummaryFlagPatch
+): Promise<Pick<VideoSummary, "id" | "is_read" | "is_saved">> {
+  const payload: VideoSummaryFlagPatch = {};
+  if (typeof patch.is_read === "boolean") {
+    payload.is_read = patch.is_read;
+  }
+  if (typeof patch.is_saved === "boolean") {
+    payload.is_saved = patch.is_saved;
+  }
+
+  if (Object.keys(payload).length === 0) {
+    throw new Error("Brak pól do zaktualizowania.");
+  }
+
   const supabase = getSupabasePublicClient();
 
-  const { data: digestRow, error: digestError } = await supabase
-    .from("digests")
-    .select(
-      "id, digest_date, summary_intro, items_count, sources_processed, model_used, created_at"
-    )
-    .eq("digest_date", digestDate)
-    .maybeSingle<RawDigestRow>();
+  const { data, error } = await supabase
+    .from("video_summaries")
+    .update(payload)
+    .eq("id", id)
+    .select("id, is_read, is_saved")
+    .single<{ id: string; is_read: boolean; is_saved: boolean }>();
 
-  if (digestError) {
-    throw new Error(`Nie udało się pobrać wydania: ${digestError.message}`);
-  }
-
-  if (!digestRow) {
-    return null;
-  }
-
-  const { data: itemRows, error: itemsError } = await supabase
-    .from("digest_items")
-    .select(
-      "id, digest_id, category, title, lead, key_points, priority, sources, created_at"
-    )
-    .eq("digest_id", digestRow.id)
-    .order("priority", { ascending: false })
-    .order("created_at", { ascending: true })
-    .returns<RawDigestItemRow[]>();
-
-  if (itemsError) {
-    throw new Error(`Nie udało się pobrać kart wiadomości: ${itemsError.message}`);
+  if (error) {
+    throw new Error(`Nie udało się zapisać zmiany stanu: ${error.message}`);
   }
 
   return {
-    digest: mapDigestRow(digestRow),
-    items: (itemRows ?? []).map(mapDigestItemRow),
+    id: String(data.id),
+    is_read: Boolean(data.is_read),
+    is_saved: Boolean(data.is_saved),
   };
 }

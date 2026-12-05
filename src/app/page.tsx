@@ -1,59 +1,40 @@
+import { io } from "next/cache";
 import { Suspense } from "react";
-import { DigestReader } from "@/components/digest-reader";
-import { FullPageSkeleton } from "@/components/digest-skeleton";
-import { getTodayWarsawDate, isValidIsoDate } from "@/lib/date-utils";
-import { fetchDigestByDate, fetchRecentDigestDates } from "@/lib/supabase";
-import type { DigestDateEntry, DigestWithItems } from "@/types/digest";
+import { FullPageSkeleton } from "@/components/inbox-skeleton";
+import { VideoInbox } from "@/components/video-inbox";
+import { fetchVideoSummaries } from "@/lib/supabase";
+import type { VideoSummary } from "@/types/video-summary";
 
-interface DigestLoaderProps {
-  searchParamsPromise: Promise<Record<string, string | string[] | undefined>>;
-}
+async function InboxLoader() {
+  await io();
 
-async function DigestLoader({ searchParamsPromise }: DigestLoaderProps) {
-  const searchParams = await searchParamsPromise;
-  const todayDate = getTodayWarsawDate();
-
-  const rawDateParam = searchParams.date;
-  const dateParam = Array.isArray(rawDateParam)
-    ? rawDateParam[0]
-    : rawDateParam;
-
-  const initialDate =
-    dateParam && isValidIsoDate(dateParam) ? dateParam : todayDate;
-
-  let availableDates: DigestDateEntry[] = [];
-  let initialData: DigestWithItems | null = null;
+  let initialVideos: VideoSummary[] = [];
   let initialError: string | null = null;
 
   try {
-    const [recentDates, digest] = await Promise.all([
-      fetchRecentDigestDates(7),
-      fetchDigestByDate(initialDate),
-    ]);
-    availableDates = recentDates;
-    initialData = digest;
+    initialVideos = await fetchVideoSummaries();
   } catch (err) {
     initialError =
       err instanceof Error
         ? err.message
-        : "Nie udało się połączyć z bazą wiadomości.";
+        : "Nie udało się połączyć z bazą skrótów YouTube.";
   }
 
+  const initialNowIso = new Date().toISOString();
+
   return (
-    <DigestReader
-      initialDate={initialDate}
-      todayDate={todayDate}
-      initialAvailableDates={availableDates}
-      initialData={initialData}
+    <VideoInbox
+      initialVideos={initialVideos}
       initialError={initialError}
+      initialNowIso={initialNowIso}
     />
   );
 }
 
-export default function HomePage(props: PageProps<"/">) {
+export default function HomePage() {
   return (
     <Suspense fallback={<FullPageSkeleton />}>
-      <DigestLoader searchParamsPromise={props.searchParams} />
+      <InboxLoader />
     </Suspense>
   );
 }

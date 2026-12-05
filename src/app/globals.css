@@ -145,42 +145,42 @@ body {
 }
 
 /* Smooth native <details> accordion with progressive enhancement */
-details.brief-card > summary {
+details.video-card > summary {
   list-style: none;
 }
 
-details.brief-card > summary::-webkit-details-marker {
+details.video-card > summary::-webkit-details-marker {
   display: none;
 }
 
-details.brief-card::details-content {
+details.video-card::details-content {
   interpolate-size: allow-keywords;
   overflow: clip;
   contain: layout;
 }
 
-details.brief-card:not([open])::details-content {
+details.video-card:not([open])::details-content {
   block-size: 0;
   opacity: 0;
 }
 
-details.brief-card[open]::details-content {
+details.video-card[open]::details-content {
   opacity: 1;
 }
 
-details.brief-card[open] .brief-chevron {
+details.video-card[open] .video-chevron {
   rotate: 180deg;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  details.brief-card::details-content {
+  details.video-card::details-content {
     transition:
       block-size 0.28s cubic-bezier(0.25, 0.8, 0.25, 1),
       content-visibility 0.28s allow-discrete,
       opacity 0.2s ease;
   }
 
-  details.brief-card .brief-chevron {
+  details.video-card .video-chevron {
     transition: rotate 0.22s cubic-bezier(0.25, 0.8, 0.25, 1);
   }
 }

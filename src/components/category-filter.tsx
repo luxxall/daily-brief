@@ -1,6 +1,6 @@
 "use client";
 
-import { getCategoryStyle } from "@/types/digest";
+import { getCategoryStyle } from "@/types/video-summary";
 
 export interface CategoryOption {
   name: string;

@@ -1,0 +1,47 @@
+name: Summarize YouTube Videos
+
+on:
+  schedule:
+    # 04:30 UTC (~05:30 CET / 06:30 CEST) oraz 15:30 UTC (~16:30 CET / 17:30 CEST)
+    - cron: "30 4 * * *"
+    - cron: "30 15 * * *"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Maksymalna liczba nowych filmów do streszczenia w tym uruchomieniu"
+        required: false
+        default: 12
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: summarize-videos
+  cancel-in-progress: false
+
+jobs:
+  summarize:
+    name: Generate YouTube summaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run YouTube video summarizer
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npm run summarize:run -- --limit=${{ inputs.limit || 12 }}

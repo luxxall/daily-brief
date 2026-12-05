@@ -1,7 +1,7 @@
 {
-  "name": "Daily Brief — Poranna prasówka",
-  "short_name": "Daily Brief",
-  "description": "Minimalistyczne, codzienne podsumowanie najważniejszych wiadomości po polsku bez clickbaitu.",
+  "name": "Skróty YT — Inbox skrótów YouTube",
+  "short_name": "Skróty YT",
+  "description": "Głębokie, merytoryczne skróty filmów z wybranych kanałów YouTube po polsku.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

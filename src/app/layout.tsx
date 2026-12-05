@@ -14,15 +14,15 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Daily Brief — Poranna prasówka",
-    template: "%s · Daily Brief",
+    default: "Skróty YT — Inbox skrótów YouTube",
+    template: "%s · Skróty YT",
   },
   description:
-    "Minimalistyczne, codzienne podsumowanie najważniejszych wiadomości po polsku — bez clickbaitu.",
-  applicationName: "Daily Brief",
+    "Głębokie, merytoryczne skróty filmów z wybranych kanałów YouTube po polsku.",
+  applicationName: "Skróty YT",
   appleWebApp: {
     capable: true,
-    title: "Daily Brief",
+    title: "Skróty YT",
     statusBarStyle: "default",
   },
   formatDetection: {
