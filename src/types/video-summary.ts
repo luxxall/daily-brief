@@ -13,7 +13,10 @@ export type KnownCategory = (typeof KNOWN_CATEGORIES)[number];
 
 export type WorthWatching = "summary_enough" | "worth_watching" | "must_watch";
 
-export type TranscriptSource = "transcript" | "description_fallback";
+export type TranscriptSource =
+  | "transcript"
+  | "youtube_video"
+  | "description_fallback";
 
 export type InboxTab = "unread" | "saved" | "all";
 
@@ -69,6 +72,9 @@ export function parseWorthWatching(raw: unknown): WorthWatching {
 }
 
 export function parseTranscriptSource(raw: unknown): TranscriptSource {
+  if (raw === "youtube_video") {
+    return "youtube_video";
+  }
   if (raw === "description_fallback") {
     return "description_fallback";
   }

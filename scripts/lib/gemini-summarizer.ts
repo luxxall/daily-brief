@@ -2,11 +2,10 @@ import { GoogleGenAI } from "@google/genai";
 import { MAX_TRANSCRIPT_CHARS, sleep, truncateText } from "./text-utils";
 import {
   GeminiFullTranscriptSummarySchema,
-  GeminiVideoSummarySchema,
   VIDEO_SUMMARY_JSON_SCHEMA,
+  type ActiveTranscriptSource,
   type FeedVideoCandidate,
   type GeminiVideoSummary,
-  type TranscriptSource,
 } from "./types";
 
 export const GEMINI_MODEL_CASCADE = [
@@ -17,8 +16,7 @@ export const GEMINI_MODEL_CASCADE = [
 ] as const;
 
 const FALLBACK_DELAY_MS = 1_500;
-const MAX_DESCRIPTION_WITH_TRANSCRIPT_CHARS = 2_000;
-const MAX_DESCRIPTION_FALLBACK_CHARS = 12_000;
+const MAX_DESCRIPTION_CONTEXT_CHARS = 2_000;
 
 export interface VideoSummaryResult {
   summary: GeminiVideoSummary;
@@ -36,7 +34,7 @@ function buildSystemInstruction(summaryRules: string): string {
     "- Zwróć WYŁĄCZNIE poprawny obiekt JSON zgodny ze schematem (`tldr`, `key_takeaways`, `notable_facts`, `worth_watching`, `worth_watching_reason`).",
     "- Cała treść odpowiedzi musi być po polsku.",
     "- Zero metakomentarzy typu „W tym filmie autor mówi...”, „Prowadzący omawia...”, „W materiale poruszono...”.",
-    "- Dla materiału z pełną transkrypcją podaj dokładnie 4 do 7 konkretnych tez w `key_takeaways`.",
+    "- Podaj dokładnie 4 do 7 konkretnych tez w `key_takeaways` opartych na rzeczywistej treści filmu.",
     "- W `worth_watching_reason` napisz dokładnie jedno konkretne zdanie.",
   ].join("\n");
 }
@@ -45,7 +43,7 @@ function buildVideoPrompt(params: {
   video: FeedVideoCandidate;
   transcript: string | null;
   transcriptLanguage: string | null;
-  transcriptSource: TranscriptSource;
+  transcriptSource: ActiveTranscriptSource;
   description: string;
 }): string {
   const { video, transcript, transcriptLanguage, transcriptSource, description } = params;
@@ -70,7 +68,7 @@ function buildVideoPrompt(params: {
       lines.push(
         "",
         "=== OPIS FILMU (kontekst pomocniczy) ===",
-        truncateText(description, MAX_DESCRIPTION_WITH_TRANSCRIPT_CHARS)
+        truncateText(description, MAX_DESCRIPTION_CONTEXT_CHARS)
       );
     }
     lines.push(
@@ -81,14 +79,17 @@ function buildVideoPrompt(params: {
   } else {
     lines.push(
       "",
-      "UWAGA: Film nie ma dostępnych napisów (tryb description_fallback).",
-      "Oprzyj skrót WYŁĄCZNIE na tytule i poniższym opisie — nie zmyślaj faktów, których tu nie ma, i zaznacz brak transkrypcji w `worth_watching_reason`.",
-      "",
-      "=== OPIS FILMU ===",
-      description
-        ? truncateText(description, MAX_DESCRIPTION_FALLBACK_CHARS)
-        : "(Brak opisu filmu — dostępny wyłącznie tytuł.)"
+      "=== INSTRUKCJA ANALIZY BEZPOŚREDNIEGO WIDEO ===",
+      "Pełny film YouTube jest załączony jako źródło wideo/audio w tym żądaniu.",
+      "Przeanalizuj dokładnie treść wypowiedzi, argumenty i dane z całego materiału wideo (nie ograniczaj się do tytułu i opisu)."
     );
+    if (description) {
+      lines.push(
+        "",
+        "=== OPIS FILMU (kontekst pomocniczy) ===",
+        truncateText(description, MAX_DESCRIPTION_CONTEXT_CHARS)
+      );
+    }
   }
 
   return lines.join("\n");
@@ -166,24 +167,39 @@ export async function summarizeVideoWithGemini(params: {
   video: FeedVideoCandidate;
   transcript: string | null;
   transcriptLanguage: string | null;
-  transcriptSource: TranscriptSource;
+  transcriptSource: ActiveTranscriptSource;
   description: string;
   models?: readonly string[];
 }): Promise<VideoSummaryResult> {
-  const ai = new GoogleGenAI({ apiKey: params.apiKey });
+  if (params.transcriptSource === "transcript" && !params.transcript) {
+    throw new Error("Brak transkrypcji dla trybu transcript.");
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey: params.apiKey,
+    ...(params.transcriptSource === "youtube_video" ? { apiVersion: "v1beta" } : {}),
+  });
   const systemInstruction = buildSystemInstruction(params.summaryRules);
-  const promptInput = buildVideoPrompt({
+  const promptText = buildVideoPrompt({
     video: params.video,
     transcript: params.transcript,
     transcriptLanguage: params.transcriptLanguage,
     transcriptSource: params.transcriptSource,
     description: params.description,
   });
+  const interactionInput =
+    params.transcriptSource === "youtube_video"
+      ? [
+          { type: "text" as const, text: promptText },
+          {
+            type: "video" as const,
+            uri: params.video.videoUrl,
+            resolution: "low" as const,
+          },
+        ]
+      : promptText;
   const models = params.models ?? GEMINI_MODEL_CASCADE;
-  const validationSchema =
-    params.transcriptSource === "transcript"
-      ? GeminiFullTranscriptSummarySchema
-      : GeminiVideoSummarySchema;
+  const validationSchema = GeminiFullTranscriptSummarySchema;
 
   const errors: Array<{ model: string; reason: string }> = [];
 
@@ -194,7 +210,7 @@ export async function summarizeVideoWithGemini(params: {
       const interaction = await ai.interactions.create({
         model,
         system_instruction: systemInstruction,
-        input: promptInput,
+        input: interactionInput,
         response_format: {
           type: "text",
           mime_type: "application/json",

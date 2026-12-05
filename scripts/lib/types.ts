@@ -10,10 +10,12 @@ export type WorthWatching = (typeof WORTH_WATCHING_VALUES)[number];
 
 export const TRANSCRIPT_SOURCE_VALUES = [
   "transcript",
+  "youtube_video",
   "description_fallback",
 ] as const;
 
 export type TranscriptSource = (typeof TRANSCRIPT_SOURCE_VALUES)[number];
+export type ActiveTranscriptSource = "transcript" | "youtube_video";
 
 export const ChannelConfigSchema = z.object({
   id: z.string().trim().min(1),
@@ -52,6 +54,8 @@ export interface ChannelFetchReport {
 
 export interface VideoTranscriptResult {
   isShort: boolean;
+  isLiveOrUpcoming: boolean;
+  durationSeconds: number | null;
   transcript: string | null;
   language: string | null;
   playerDescription: string | null;
@@ -85,7 +89,7 @@ export interface VideoSummaryInsert {
   notable_facts: string[];
   worth_watching: WorthWatching;
   worth_watching_reason: string;
-  transcript_source: TranscriptSource;
+  transcript_source: ActiveTranscriptSource;
   model_used: string;
 }
 
@@ -105,7 +109,7 @@ export const VIDEO_SUMMARY_JSON_SCHEMA = {
     key_takeaways: {
       type: "array",
       description:
-        "4-7 concrete, self-contained key theses or conclusions in Polish (fewer only if description_fallback has minimal info).",
+        "4-7 concrete, self-contained key theses or conclusions in Polish.",
       items: {
         type: "string",
       },

@@ -48,9 +48,12 @@ Aplikacja służy do automatycznego tworzenia głębokich, merytorycznych skrót
   │      • odrzuca filmy starsze niż okno czasowe (--hours, domyślnie 48h)
   ├── 3. Jednym zapytaniem do Supabase sprawdza, które youtube_video_id
   │      już istnieją w tabeli video_summaries, i filtruje wyłącznie brakujące
+  │      (kolejkowane w trybie round-robin po kanałach)
   └── 4. Dla każdego nowego filmu osobno (osobny blok try/catch, limit --limit):
          ├── pobiera napisy / transkrypcję PL lub EN (limit bezpieczeństwa ~45 000 znaków);
-         │   w razie braku napisów przechodzi na tytuł + opis (transcript_source='description_fallback')
+         │   w razie braku napisów (np. blokada IP GitHub Actions) przekazuje bezpośredni
+         │   link YouTube do Gemini (transcript_source='youtube_video', limit długości <= 90 min);
+         │   filmy bez napisów powyżej limitu lub trwające live'y są pomijane bez zapisu
          ├── wywołuje Gemini API (@google/genai, kaskada fallback modeli + Structured Output + Zod)
          ├── natychmiast zapisuje wynik tego jednego filmu do public.video_summaries
          │   (błąd na kolejnym filmie nie cofa już zapisanych rekordów)
@@ -72,7 +75,7 @@ Aplikacja służy do automatycznego tworzenia głębokich, merytorycznych skrót
 
 ## 4. Schemat bazy danych (Supabase / PostgreSQL)
 
-Aktualna definicja znajduje się w `supabase/migrations/002_pivot_to_video_summaries.sql`.
+Aktualna definicja znajduje się w `supabase/migrations/002_pivot_to_video_summaries.sql` oraz `supabase/migrations/003_add_youtube_video_source.sql`.
 
 ### Tabela `public.video_summaries`
 Przechowuje dokładnie jeden rekord na przetworzony film YouTube (`youtube_video_id UNIQUE`).
@@ -93,7 +96,7 @@ Przechowuje dokładnie jeden rekord na przetworzony film YouTube (`youtube_video
 | `notable_facts` | `jsonb` | `NOT NULL DEFAULT '[]'::jsonb` (tablica JSON) | Tablica twardych liczb, faktów, nazwisk, źródeł lub narzędzi z filmu |
 | `worth_watching` | `text` | `NOT NULL CHECK IN ('summary_enough', 'worth_watching', 'must_watch')` | Uczciwa rekomendacja, czy skrót wystarcza, czy warto obejrzeć oryginał |
 | `worth_watching_reason` | `text` | `NOT NULL` | 1 zdanie konkretnego uzasadnienia oceny |
-| `transcript_source` | `text` | `NOT NULL CHECK IN ('transcript', 'description_fallback')` | Źródło tekstu wejściowego dla modelu AI |
+| `transcript_source` | `text` | `NOT NULL CHECK IN ('transcript', 'youtube_video', 'description_fallback')` | Źródło treści wejściowej (`transcript` z napisów lub `youtube_video` z bezpośredniej analizy wideo) |
 | `model_used` | `text` | nullable | Nazwa modelu Gemini użytego do wygenerowania skrótu |
 | `is_read` | `boolean` | `NOT NULL DEFAULT false` | Flaga przeczytania w inboxie |
 | `is_saved` | `boolean` | `NOT NULL DEFAULT false` | Flaga zapisania („na później” / zakładki) |

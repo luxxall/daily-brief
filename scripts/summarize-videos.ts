@@ -12,7 +12,7 @@ import {
   saveVideoSummary,
 } from "./lib/supabase-writer";
 import { sleep } from "./lib/text-utils";
-import type { TranscriptSource, VideoSummaryInsert } from "./lib/types";
+import type { ActiveTranscriptSource, VideoSummaryInsert } from "./lib/types";
 import {
   fetchAllChannelsFeed,
   fetchVideoTranscript,
@@ -20,6 +20,7 @@ import {
 } from "./lib/youtube-fetcher";
 
 const INTER_VIDEO_DELAY_MS = 2_500;
+const MAX_DIRECT_VIDEO_DURATION_SECONDS = 90 * 60; // 90 min guard for free-tier 8h/day YouTube video limit
 
 async function main(): Promise<void> {
   const startedAt = Date.now();
@@ -91,12 +92,17 @@ async function main(): Promise<void> {
   }
 
   // 4. Process each new video independently (1 video = 1 Gemini call + immediate DB save)
-  console.log("\n[4/4] Przetwarzanie nowych filmów (1 film = 1 wywołanie Gemini)...");
+  console.log(
+    "\n[4/4] Przetwarzanie nowych filmów (napisy -> fallback na analizę wideo YouTube w Gemini, bez description_fallback)..."
+  );
 
   let attemptedCount = 0;
   let savedCount = 0;
+  let savedViaTranscriptCount = 0;
+  let savedViaDirectVideoCount = 0;
   let failedCount = 0;
   let skippedShortsCount = 0;
+  let skippedUnavailableCount = 0;
 
   for (let idx = 0; idx < missingVideos.length && attemptedCount < options.limit; idx += 1) {
     const video = missingVideos[idx];
@@ -107,7 +113,7 @@ async function main(): Promise<void> {
         `\n  (${attemptedCount + 1}/${options.limit}) [${video.channelName}] ${video.title} (${video.youtubeVideoId})`
       );
 
-      // a) Fetch transcript (PL/EN) or detect hidden Shorts
+      // a) Fetch transcript (PL/EN), duration, live/upcoming flag, and detect hidden Shorts
       const transcriptInfo = await fetchVideoTranscript(video.youtubeVideoId);
 
       if (transcriptInfo.isShort) {
@@ -116,7 +122,13 @@ async function main(): Promise<void> {
         continue;
       }
 
-      attemptedCount += 1;
+      if (transcriptInfo.isLiveOrUpcoming) {
+        skippedUnavailableCount += 1;
+        console.log(
+          `    [SKIP] Transmisja na żywo lub zaplanowana premiera (${video.youtubeVideoId}) — spróbuję po zakończeniu.`
+        );
+        continue;
+      }
 
       const bestDescription =
         transcriptInfo.playerDescription &&
@@ -124,19 +136,37 @@ async function main(): Promise<void> {
           ? transcriptInfo.playerDescription
           : video.description;
 
-      const transcriptSource: TranscriptSource = transcriptInfo.transcript
-        ? "transcript"
-        : "description_fallback";
+      let transcriptSource: ActiveTranscriptSource;
 
-      if (transcriptSource === "transcript") {
+      if (transcriptInfo.transcript) {
+        transcriptSource = "transcript";
         console.log(
-          `    Napisy (${transcriptInfo.language ?? "auto"}): ${transcriptInfo.transcript!.length.toLocaleString("pl-PL")} znaków`
+          `    Napisy (${transcriptInfo.language ?? "auto"}): ${transcriptInfo.transcript.length.toLocaleString("pl-PL")} znaków`
         );
       } else {
+        if (
+          transcriptInfo.durationSeconds !== null &&
+          transcriptInfo.durationSeconds > MAX_DIRECT_VIDEO_DURATION_SECONDS
+        ) {
+          skippedUnavailableCount += 1;
+          const durationMin = Math.round(transcriptInfo.durationSeconds / 60);
+          console.log(
+            `    [SKIP] Brak napisów, a film trwa ${durationMin} min (powyżej limitu ${MAX_DIRECT_VIDEO_DURATION_SECONDS / 60} min dla analizy wideo) — pomijam do czasu pojawienia się napisów.`
+          );
+          continue;
+        }
+
+        transcriptSource = "youtube_video";
+        const durationNote =
+          transcriptInfo.durationSeconds !== null
+            ? ` (~${Math.max(1, Math.round(transcriptInfo.durationSeconds / 60))} min)`
+            : "";
         console.log(
-          `    Brak napisów — używam tytułu i opisu (${bestDescription.length.toLocaleString("pl-PL")} znaków, description_fallback)`
+          `    Brak napisów — używam bezpośredniej analizy wideo YouTube w Gemini${durationNote} (youtube_video)`
         );
       }
+
+      attemptedCount += 1;
 
       // b) Generate deep summary with Gemini (model fallback cascade + Structured Output + Zod)
       const aiResult = await summarizeVideoWithGemini({
@@ -170,19 +200,24 @@ async function main(): Promise<void> {
 
       const saved = await saveVideoSummary(supabase, row);
       savedCount += 1;
+      if (transcriptSource === "transcript") {
+        savedViaTranscriptCount += 1;
+      } else {
+        savedViaDirectVideoCount += 1;
+      }
 
       const tokenNote = aiResult.totalTokens
         ? `, tokeny: ${aiResult.totalTokens.toLocaleString("pl-PL")}`
         : "";
       console.log(
-        `    [OK] Zapisano w video_summaries (id=${saved.id ?? "istniał"}, model=${aiResult.modelUsed}, ` +
-          `ocena=${aiResult.summary.worth_watching}, tezy=${aiResult.summary.key_takeaways.length}, ` +
-          `fakty=${aiResult.summary.notable_facts.length}${tokenNote})`
+        `    [OK] Zapisano w video_summaries (id=${saved.id ?? "istniał"}, źródło=${transcriptSource}, ` +
+          `model=${aiResult.modelUsed}, ocena=${aiResult.summary.worth_watching}, ` +
+          `tezy=${aiResult.summary.key_takeaways.length}, fakty=${aiResult.summary.notable_facts.length}${tokenNote})`
       );
     } catch (err) {
       failedCount += 1;
       const message = err instanceof Error ? err.message : String(err);
-      console.error(`    [ERROR] Film ${video.youtubeVideoId} nie powiódł się: ${message}`);
+      console.error(`    [ERROR] Film ${video.youtubeVideoId} nie powiódł się (pominięty, bez zapisu): ${message}`);
     }
 
     // d) Polite pause between Gemini calls to stay safely within free-tier RPM limits
@@ -195,13 +230,16 @@ async function main(): Promise<void> {
   const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
   console.log("\n============================================================");
   console.log("PODSUMOWANIE URUCHOMIENIA:");
-  console.log(`  Kanały sprawdzone:   ${feedResult.channelsSucceeded}/${activeChannels.length}`);
-  console.log(`  Kandydaci w oknie:   ${feedResult.candidates.length}`);
-  console.log(`  Pominięte (w bazie): ${existingIds.size}`);
-  console.log(`  Pominięte (Shorts):  ${skippedShortsCount}`);
-  console.log(`  Zapisane skróty:     ${savedCount}`);
-  console.log(`  Błędy filmów:        ${failedCount}`);
-  console.log(`  Czas wykonania:      ${elapsedSec}s`);
+  console.log(`  Kanały sprawdzone:          ${feedResult.channelsSucceeded}/${activeChannels.length}`);
+  console.log(`  Kandydaci w oknie:          ${feedResult.candidates.length}`);
+  console.log(`  Pominięte (w bazie):        ${existingIds.size}`);
+  console.log(`  Pominięte (Shorts):         ${skippedShortsCount}`);
+  console.log(`  Pominięte (live/za długie): ${skippedUnavailableCount}`);
+  console.log(
+    `  Zapisane skróty:            ${savedCount} (napisy: ${savedViaTranscriptCount}, wideo YouTube: ${savedViaDirectVideoCount})`
+  );
+  console.log(`  Błędy filmów:               ${failedCount}`);
+  console.log(`  Czas wykonania:             ${elapsedSec}s`);
   console.log("============================================================");
 
   if (attemptedCount > 0 && savedCount === 0 && failedCount > 0) {

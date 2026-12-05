@@ -45,9 +45,14 @@ interface CaptionTrack {
 }
 
 interface PlayerResponseShape {
+  playabilityStatus?: {
+    status?: string;
+  };
   videoDetails?: {
     lengthSeconds?: string;
     shortDescription?: string;
+    isLive?: boolean;
+    isUpcoming?: boolean;
   };
   captions?: {
     playerCaptionsTracklistRenderer?: {
@@ -515,12 +520,25 @@ export async function fetchVideoTranscript(
   const rawShortDesc = player?.videoDetails?.shortDescription;
   const playerDescription = rawShortDesc ? normalizeWhitespace(stripHtml(rawShortDesc)) : null;
 
-  const lengthSeconds = Number.parseInt(player?.videoDetails?.lengthSeconds ?? "", 10);
-  if (Number.isFinite(lengthSeconds) && lengthSeconds > 0 && lengthSeconds <= 185) {
+  const isLiveOrUpcoming =
+    player?.videoDetails?.isLive === true ||
+    player?.videoDetails?.isUpcoming === true ||
+    player?.playabilityStatus?.status === "LIVE_STREAM_OFFLINE";
+
+  const parsedLength = Number.parseInt(player?.videoDetails?.lengthSeconds ?? "", 10);
+  const durationSeconds =
+    Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : null;
+
+  if (durationSeconds === null || durationSeconds <= 185) {
     const shortCheck = await isShortViaEndpoint(videoId);
-    if (shortCheck === true || (shortCheck === null && lengthSeconds <= 65)) {
+    if (
+      shortCheck === true ||
+      (shortCheck === null && durationSeconds !== null && durationSeconds <= 65)
+    ) {
       return {
         isShort: true,
+        isLiveOrUpcoming: false,
+        durationSeconds,
         transcript: null,
         language: null,
         playerDescription,
@@ -528,10 +546,23 @@ export async function fetchVideoTranscript(
     }
   }
 
+  if (isLiveOrUpcoming) {
+    return {
+      isShort: false,
+      isLiveOrUpcoming: true,
+      durationSeconds,
+      transcript: null,
+      language: null,
+      playerDescription,
+    };
+  }
+
   const preferred = pickPreferredCaptionTrack(tracks);
   if (!preferred?.baseUrl) {
     return {
       isShort: false,
+      isLiveOrUpcoming: false,
+      durationSeconds,
       transcript: null,
       language: null,
       playerDescription,
@@ -543,6 +574,8 @@ export async function fetchVideoTranscript(
 
   return {
     isShort: false,
+    isLiveOrUpcoming: false,
+    durationSeconds,
     transcript,
     language: preferred.languageCode ?? null,
     playerDescription,
