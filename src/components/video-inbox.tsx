@@ -56,6 +56,9 @@ export function VideoInbox({
   const [activeTab, setActiveTab] = useState<InboxTab>("unread");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
+  const [retainedInUnreadIds, setRetainedInUnreadIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(initialError);
   const [nowIso, setNowIso] = useState<string>(initialNowIso);
@@ -69,6 +72,28 @@ export function VideoInbox({
   const mutationSeqRef = useRef<Map<string, number>>(new Map());
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastIdRef = useRef<number>(0);
+
+  const retainInUnread = useCallback((videoId: string) => {
+    setRetainedInUnreadIds((prev) => {
+      if (prev.has(videoId)) return prev;
+      const next = new Set(prev);
+      next.add(videoId);
+      return next;
+    });
+  }, []);
+
+  const releaseFromUnread = useCallback((videoId: string) => {
+    setRetainedInUnreadIds((prev) => {
+      if (!prev.has(videoId)) return prev;
+      const next = new Set(prev);
+      next.delete(videoId);
+      return next;
+    });
+  }, []);
+
+  const clearRetainedInUnread = useCallback(() => {
+    setRetainedInUnreadIds((prev) => (prev.size > 0 ? new Set() : prev));
+  }, []);
 
   const clearToast = useCallback(() => {
     if (toastTimerRef.current) {
@@ -111,6 +136,7 @@ export function VideoInbox({
     setError(null);
     try {
       const freshVideos = await fetchVideoSummaries();
+      clearRetainedInUnread();
       setVideos(freshVideos);
       setNowIso(new Date().toISOString());
     } catch (err) {
@@ -122,14 +148,14 @@ export function VideoInbox({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [clearRetainedInUnread]);
 
   const mutateFlag = useCallback(
     async (
       videoId: string,
       field: keyof VideoSummaryFlagPatch,
       nextValue: boolean,
-      options?: { isUndo?: boolean }
+      options?: { isUndo?: boolean; silent?: boolean }
     ) => {
       const currentVideo = videosRef.current.find((item) => item.id === videoId);
       if (!currentVideo) return;
@@ -140,6 +166,11 @@ export function VideoInbox({
       const seqKey = `${videoId}:${field}`;
       const nextSeq = (mutationSeqRef.current.get(seqKey) ?? 0) + 1;
       mutationSeqRef.current.set(seqKey, nextSeq);
+
+      // Keep ref immediately consistent for rapid follow-up actions
+      videosRef.current = videosRef.current.map((item) =>
+        item.id === videoId ? { ...item, [field]: nextValue } : item
+      );
 
       // Optimistic update
       setVideos((prev) =>
@@ -152,7 +183,8 @@ export function VideoInbox({
         field === "is_read" &&
         nextValue === true &&
         activeTab === "unread" &&
-        !options?.isUndo
+        !options?.isUndo &&
+        !options?.silent
       ) {
         showToast("Oznaczono jako przeczytane", "info", {
           videoIds: [videoId],
@@ -163,7 +195,8 @@ export function VideoInbox({
         field === "is_saved" &&
         nextValue === false &&
         activeTab === "saved" &&
-        !options?.isUndo
+        !options?.isUndo &&
+        !options?.silent
       ) {
         showToast("Usunięto z zapisanych", "info", {
           videoIds: [videoId],
@@ -181,22 +214,34 @@ export function VideoInbox({
           return;
         }
 
+        videosRef.current = videosRef.current.map((item) =>
+          item.id === videoId ? { ...item, [field]: updated[field] } : item
+        );
         setVideos((prev) =>
           prev.map((item) =>
             item.id === videoId ? { ...item, [field]: updated[field] } : item
           )
         );
+        if (field === "is_read" && updated.is_read === false) {
+          releaseFromUnread(videoId);
+        }
       } catch {
         if (mutationSeqRef.current.get(seqKey) !== nextSeq) {
           return;
         }
 
         // Roll back only the failed field
+        videosRef.current = videosRef.current.map((item) =>
+          item.id === videoId ? { ...item, [field]: previousValue } : item
+        );
         setVideos((prev) =>
           prev.map((item) =>
             item.id === videoId ? { ...item, [field]: previousValue } : item
           )
         );
+        if (field === "is_read" && previousValue === false) {
+          releaseFromUnread(videoId);
+        }
 
         showToast(
           "Nie udało się zapisać zmiany. Spróbuj ponownie.",
@@ -204,7 +249,7 @@ export function VideoInbox({
         );
       }
     },
-    [activeTab, showToast]
+    [activeTab, releaseFromUnread, showToast]
   );
 
   const mutateFlagBatch = useCallback(
@@ -301,11 +346,25 @@ export function VideoInbox({
     [showToast]
   );
 
+  const handleAutoMarkRead = useCallback(
+    (video: VideoSummary) => {
+      if (video.is_read) return;
+      if (activeTab === "unread") {
+        retainInUnread(video.id);
+      }
+      void mutateFlag(video.id, "is_read", true, { silent: true });
+    },
+    [activeTab, retainInUnread, mutateFlag]
+  );
+
   const handleToggleRead = useCallback(
     (video: VideoSummary) => {
+      if (!video.is_read) {
+        releaseFromUnread(video.id);
+      }
       void mutateFlag(video.id, "is_read", !video.is_read);
     },
-    [mutateFlag]
+    [releaseFromUnread, mutateFlag]
   );
 
   const handleToggleSaved = useCallback(
@@ -349,13 +408,15 @@ export function VideoInbox({
 
   const tabVideos = useMemo(() => {
     if (activeTab === "unread") {
-      return sortedVideos.filter((item) => !item.is_read);
+      return sortedVideos.filter(
+        (item) => !item.is_read || retainedInUnreadIds.has(item.id)
+      );
     }
     if (activeTab === "saved") {
       return sortedVideos.filter((item) => item.is_saved);
     }
     return sortedVideos;
-  }, [sortedVideos, activeTab]);
+  }, [sortedVideos, activeTab, retainedInUnreadIds]);
 
   // Categories present in the active tab with counts
   const categoryOptions: CategoryOption[] = useMemo(() => {
@@ -412,16 +473,18 @@ export function VideoInbox({
 
   const handleMarkAllAsRead = useCallback(() => {
     if (unreadVisibleVideos.length === 0) return;
+    clearRetainedInUnread();
     void mutateFlagBatch(
       unreadVisibleVideos.map((item) => item.id),
       "is_read",
       true
     );
-  }, [unreadVisibleVideos, mutateFlagBatch]);
+  }, [unreadVisibleVideos, clearRetainedInUnread, mutateFlagBatch]);
 
   const hasActiveFilters = Boolean(effectiveCategory || effectiveChannel);
 
   const handleTabChange = (nextTab: InboxTab) => {
+    clearRetainedInUnread();
     setActiveTab(nextTab);
   };
 
@@ -637,6 +700,7 @@ export function VideoInbox({
                       referenceNowIso={nowIso}
                       isAboveFold={index < 2}
                       showUnreadIndicator={activeTab !== "unread"}
+                      onAutoMarkRead={handleAutoMarkRead}
                       onToggleRead={handleToggleRead}
                       onToggleSaved={handleToggleSaved}
                     />

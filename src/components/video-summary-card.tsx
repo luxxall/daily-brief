@@ -14,7 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import Image from "next/image";
-import { useState } from "react";
+import { type SyntheticEvent, useState } from "react";
 import {
   formatFullPublishedDate,
   formatPublishedDate,
@@ -31,6 +31,7 @@ interface VideoSummaryCardProps {
   referenceNowIso: string;
   isAboveFold?: boolean;
   showUnreadIndicator?: boolean;
+  onAutoMarkRead: (video: VideoSummary) => void;
   onToggleRead: (video: VideoSummary) => void;
   onToggleSaved: (video: VideoSummary) => void;
 }
@@ -61,6 +62,7 @@ export function VideoSummaryCard({
   referenceNowIso,
   isAboveFold = false,
   showUnreadIndicator = false,
+  onAutoMarkRead,
   onToggleRead,
   onToggleSaved,
 }: VideoSummaryCardProps) {
@@ -72,6 +74,12 @@ export function VideoSummaryCard({
   const fullDate = formatFullPublishedDate(video.published_at);
   const hasThumbnail = Boolean(video.thumbnail_url) && !imageError;
 
+  const handleToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
+    if (event.currentTarget.open && !video.is_read) {
+      onAutoMarkRead(video);
+    }
+  };
+
   return (
     <article
       className={[
@@ -81,7 +89,7 @@ export function VideoSummaryCard({
           : "border-line hover:border-line-strong",
       ].join(" ")}
     >
-      <details className="video-card group">
+      <details className="video-card group" onToggle={handleToggle}>
         <summary className="cursor-pointer select-none px-4 pb-4 pt-4 focus-visible:rounded-t-[20px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-5.5 sm:pb-4.5 sm:pt-4.5">
           {/* Top badge row: Category + Verdict + Expand chevron */}
           <div className="flex items-start justify-between gap-2.5">
