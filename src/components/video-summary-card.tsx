@@ -14,7 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import Image from "next/image";
-import { type SyntheticEvent, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   formatFullPublishedDate,
   formatPublishedDate,
@@ -67,6 +67,32 @@ export function VideoSummaryCard({
   onToggleSaved,
 }: VideoSummaryCardProps) {
   const [imageError, setImageError] = useState(false);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const videoRef = useRef(video);
+  const onAutoMarkReadRef = useRef(onAutoMarkRead);
+
+  useEffect(() => {
+    videoRef.current = video;
+    onAutoMarkReadRef.current = onAutoMarkRead;
+  }, [video, onAutoMarkRead]);
+
+  // Native toggle listener fallback (e.g. Find-in-page or programmatic open),
+  // avoiding React synthetic onToggle quirks on iOS Safari / WebKit.
+  useEffect(() => {
+    const details = detailsRef.current;
+    if (!details) return;
+
+    const handleNativeToggle = () => {
+      if (details.open && !videoRef.current.is_read) {
+        onAutoMarkReadRef.current(videoRef.current);
+      }
+    };
+
+    details.addEventListener("toggle", handleNativeToggle);
+    return () => {
+      details.removeEventListener("toggle", handleNativeToggle);
+    };
+  }, []);
 
   const categoryStyle = getCategoryStyle(video.category);
   const verdictMeta = getVerdictMeta(video.worth_watching);
@@ -74,8 +100,12 @@ export function VideoSummaryCard({
   const fullDate = formatFullPublishedDate(video.published_at);
   const hasThumbnail = Boolean(video.thumbnail_url) && !imageError;
 
-  const handleToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
-    if (event.currentTarget.open && !video.is_read) {
+  // Primary trigger: synchronous click handler on <summary> (covers touch tap,
+  // mouse click, and keyboard Enter/Space). Before the browser toggles <details>,
+  // details.open is false when this click is expanding the card.
+  const handleSummaryClick = () => {
+    const details = detailsRef.current;
+    if (details && !details.open && !video.is_read) {
       onAutoMarkRead(video);
     }
   };
@@ -89,9 +119,12 @@ export function VideoSummaryCard({
           : "border-line hover:border-line-strong",
       ].join(" ")}
     >
-      <details className="video-card group" onToggle={handleToggle}>
-        <summary className="cursor-pointer select-none px-4 pb-4 pt-4 focus-visible:rounded-t-[20px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-5.5 sm:pb-4.5 sm:pt-4.5">
-          {/* Top badge row: Category + Verdict + Expand chevron */}
+      <details ref={detailsRef} className="video-card group">
+        <summary
+          onClick={handleSummaryClick}
+          className="cursor-pointer select-none px-4 pb-4 pt-4 focus-visible:rounded-t-[20px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-5.5 sm:pb-4.5 sm:pt-4.5"
+        >
+          {/* Top badge row: Category + Verdict + Read status + Expand chevron */}
           <div className="flex items-start justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <span
@@ -119,6 +152,17 @@ export function VideoSummaryCard({
                 <VerdictIcon verdict={video.worth_watching} />
                 {verdictMeta.label}
               </span>
+
+              {video.is_read && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[11.5px] font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
+                  <CheckCircle2
+                    className="h-3 w-3 shrink-0"
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                  />
+                  Przeczytane
+                </span>
+              )}
             </div>
 
             <span
