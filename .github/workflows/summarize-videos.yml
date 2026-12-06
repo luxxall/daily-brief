@@ -2,9 +2,10 @@ name: Summarize YouTube Videos
 
 on:
   schedule:
-    # 04:30 UTC (~05:30 CET / 06:30 CEST) oraz 15:30 UTC (~16:30 CET / 17:30 CEST)
-    - cron: "30 4 * * *"
-    - cron: "30 15 * * *"
+    # 04:17 UTC (~05:17 CET / 06:17 CEST) oraz 15:23 UTC (~16:23 CET / 17:23 CEST)
+    # Niestandardowe minuty (zamiast :00/:30), aby ominąć szczyt kolejki GitHub Actions
+    - cron: "17 4 * * *"
+    - cron: "23 15 * * *"
   workflow_dispatch:
     inputs:
       limit:

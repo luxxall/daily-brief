@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type GoogleGenAIInteraction } from "@google/genai";
 import { MAX_TRANSCRIPT_CHARS, sleep, truncateText } from "./text-utils";
 import {
   GeminiFullTranscriptSummarySchema,
@@ -23,6 +23,10 @@ const AGENTIC_VIDEO_MODELS = new Set<string>([
 
 const FALLBACK_DELAY_MS = 1_500;
 const MAX_DESCRIPTION_CONTEXT_CHARS = 2_000;
+const BACKGROUND_POLL_INTERVAL_MS = 5_000;
+const BACKGROUND_MAX_WAIT_MS = 4 * 60 * 1_000;
+const BACKGROUND_MAX_POLL_RETRIES = 3;
+const IN_PROGRESS_STATUSES = new Set<string>(["in_progress", "queued"]);
 
 export interface VideoSummaryResult {
   summary: GeminiVideoSummary;
@@ -157,6 +161,55 @@ function isFallbackableError(err: unknown): boolean {
   );
 }
 
+function formatInteractionErrors(
+  errors: Array<{ code?: string; message?: string }> | undefined
+): string {
+  if (!errors || errors.length === 0) return "";
+  const formatted = errors
+    .map((e) => [e.code, e.message].filter(Boolean).join(": "))
+    .filter(Boolean)
+    .join("; ");
+  return formatted ? ` (${formatted})` : "";
+}
+
+async function pollBackgroundInteraction(
+  ai: GoogleGenAI,
+  initial: GoogleGenAIInteraction,
+  model: string
+): Promise<GoogleGenAIInteraction> {
+  let current = initial;
+  const deadline = Date.now() + BACKGROUND_MAX_WAIT_MS;
+  let consecutivePollErrors = 0;
+
+  while (IN_PROGRESS_STATUSES.has(current.status)) {
+    if (Date.now() >= deadline) {
+      await ai.interactions.cancel(current.id).catch(() => undefined);
+      throw new Error(
+        `Model ${model} przekroczył timeout (${Math.round(
+          BACKGROUND_MAX_WAIT_MS / 1_000
+        )}s) w trybie background (status: ${current.status})`
+      );
+    }
+
+    await sleep(BACKGROUND_POLL_INTERVAL_MS);
+
+    try {
+      current = await ai.interactions.get(current.id);
+      consecutivePollErrors = 0;
+    } catch (pollErr) {
+      if (isAuthError(pollErr)) {
+        throw pollErr;
+      }
+      consecutivePollErrors += 1;
+      if (consecutivePollErrors > BACKGROUND_MAX_POLL_RETRIES) {
+        throw pollErr;
+      }
+    }
+  }
+
+  return current;
+}
+
 function normalizeSummary(summary: GeminiVideoSummary): GeminiVideoSummary {
   return {
     tldr: summary.tldr.trim(),
@@ -181,9 +234,10 @@ export async function summarizeVideoWithGemini(params: {
     throw new Error("Brak transkrypcji dla trybu transcript.");
   }
 
+  const useDirectVideo = params.transcriptSource === "youtube_video";
   const ai = new GoogleGenAI({
     apiKey: params.apiKey,
-    ...(params.transcriptSource === "youtube_video" ? { apiVersion: "v1beta" } : {}),
+    ...(useDirectVideo ? { apiVersion: "v1beta" } : {}),
   });
   const systemInstruction = buildSystemInstruction(params.summaryRules);
   const promptText = buildVideoPrompt({
@@ -200,23 +254,24 @@ export async function summarizeVideoWithGemini(params: {
 
   for (let idx = 0; idx < models.length; idx += 1) {
     const model = models[idx];
-    const interactionInput =
-      params.transcriptSource === "youtube_video"
-        ? [
-            { type: "text" as const, text: promptText },
-            {
-              type: "video" as const,
-              uri: params.video.videoUrl,
-              resolution: "low" as const,
-              ...(AGENTIC_VIDEO_MODELS.has(model)
-                ? { processing: "agentic" as const }
-                : {}),
-            },
-          ]
-        : promptText;
+    const interactionInput = useDirectVideo
+      ? [
+          { type: "text" as const, text: promptText },
+          {
+            type: "video" as const,
+            uri: params.video.videoUrl,
+            resolution: "low" as const,
+            ...(AGENTIC_VIDEO_MODELS.has(model)
+              ? { processing: "agentic" as const }
+              : {}),
+          },
+        ]
+      : promptText;
+
+    let backgroundInteractionId: string | null = null;
 
     try {
-      const interaction = await ai.interactions.create({
+      let interaction = await ai.interactions.create({
         model,
         system_instruction: systemInstruction,
         input: interactionInput,
@@ -225,8 +280,20 @@ export async function summarizeVideoWithGemini(params: {
           mime_type: "application/json",
           schema: VIDEO_SUMMARY_JSON_SCHEMA,
         },
-        store: false,
+        ...(useDirectVideo ? { background: true, store: true } : { store: false }),
       });
+
+      if (useDirectVideo) {
+        backgroundInteractionId = interaction.id;
+        interaction = await pollBackgroundInteraction(ai, interaction, model);
+      }
+
+      if (interaction.status !== "completed") {
+        const errorDetails = formatInteractionErrors(interaction.errors);
+        throw new Error(
+          `Model ${model} zakończył przetwarzanie ze statusem "${interaction.status}"${errorDetails}`
+        );
+      }
 
       const rawText = interaction.output_text;
       if (!rawText) {
@@ -275,6 +342,10 @@ export async function summarizeVideoWithGemini(params: {
 
       if (hasNext && isFallbackableError(err)) {
         await sleep(FALLBACK_DELAY_MS);
+      }
+    } finally {
+      if (backgroundInteractionId) {
+        await ai.interactions.delete(backgroundInteractionId).catch(() => undefined);
       }
     }
   }
